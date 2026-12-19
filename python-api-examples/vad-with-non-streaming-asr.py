@@ -60,8 +60,8 @@ Note that you need a non-streaming model for this script.
 
 ./python-api-examples/vad-with-non-streaming-asr.py  \
   --silero-vad-model=/path/to/silero_vad.onnx \
-  --sense-voice=./sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/model.onnx \
-  --tokens=./sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/tokens.txt \
+  --sense-voice=./sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17/model.int8.onnx \
+  --tokens=./sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17/tokens.txt \
   --num-threads=2
 
 Please refer to
@@ -82,7 +82,6 @@ import argparse
 import sys
 from pathlib import Path
 
-import numpy as np
 
 try:
     import sounddevice as sd
@@ -113,6 +112,13 @@ def get_args():
         "--tokens",
         type=str,
         help="Path to tokens.txt",
+    )
+
+    parser.add_argument(
+        "--model-type",
+        default="transducer",
+        choices=["transducer", "nemo_transducer"],
+        help="Transducer family. Use nemo_transducer for Parakeet TDT and Orukeet.",
     )
 
     parser.add_argument(
@@ -321,6 +327,7 @@ def create_recognizer(args) -> sherpa_onnx.OfflineRecognizer:
             decoder=args.decoder,
             joiner=args.joiner,
             tokens=args.tokens,
+            model_type=args.model_type,
             num_threads=args.num_threads,
             sample_rate=args.sample_rate,
             feature_dim=args.feature_dim,
@@ -452,40 +459,45 @@ def main():
     config = sherpa_onnx.VadModelConfig()
     config.silero_vad.model = args.silero_vad_model
     config.silero_vad.min_silence_duration = 0.25
-    config.sample_rate = args.sample_rate
-
-    window_size = config.silero_vad.window_size
 
     vad = sherpa_onnx.VoiceActivityDetector(config, buffer_size_in_seconds=100)
+    vad_stream = vad.create_stream()
 
     samples_per_read = int(0.1 * args.sample_rate)  # 0.1 second = 100 ms
 
     print("Started! Please speak")
 
-    buffer = []
     texts = []
+
+    stopped = False
     with sd.InputStream(channels=1, dtype="float32", samplerate=args.sample_rate) as s:
-        while True:
-            samples, _ = s.read(samples_per_read)  # a blocking read
-            samples = samples.reshape(-1)
+        while not stopped:
+            try:
+                samples, _ = s.read(samples_per_read)
+                samples = samples.reshape(-1)
+                vad_stream.accept_waveform(args.sample_rate, samples)
+            except KeyboardInterrupt:
+                stopped = True
+                vad.flush(vad_stream)
 
-            buffer = np.concatenate([buffer, samples])
-            while len(buffer) > window_size:
-                vad.accept_waveform(buffer[:window_size])
-                buffer = buffer[window_size:]
+            # Process ready audio, or drain the segments finalized by flush().
+            while vad.is_ready(vad_stream) or not vad.empty(vad_stream):
+                if vad.is_ready(vad_stream):
+                    vad.process(vad_stream)
 
-            while not vad.empty():
-                stream = recognizer.create_stream()
-                stream.accept_waveform(args.sample_rate, vad.front.samples)
+                while not vad.empty(vad_stream):
+                    segment = vad.front_of(vad_stream)
+                    vad.pop(vad_stream)
+                    stream = recognizer.create_stream()
+                    stream.accept_waveform(vad.sample_rate, segment.samples)
 
-                vad.pop()
-                recognizer.decode_stream(stream)
+                    recognizer.decode_stream(stream)
 
-                text = stream.result.text.strip().lower()
-                if len(text):
-                    idx = len(texts)
-                    texts.append(text)
-                    print(f"{idx}: {text}")
+                    text = stream.result.text.strip().lower()
+                    if len(text):
+                        idx = len(texts)
+                        texts.append(text)
+                        print(f"{idx}: {text}")
 
 
 if __name__ == "__main__":

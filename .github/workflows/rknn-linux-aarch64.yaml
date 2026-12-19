@@ -10,9 +10,12 @@ on:
     paths:
       - '.github/workflows/rknn-linux-aarch64.yaml'
       - 'cmake/**'
-      - 'sherpa-onnx/csrc/*'
-      - 'sherpa-onnx/csrc/rknn/*'
-      - 'sherpa-onnx/c-api/*'
+      - 'sherpa-onnx/csrc/*.h'
+      - 'sherpa-onnx/csrc/*.cc'
+      - 'sherpa-onnx/csrc/rknn/*.h'
+      - 'sherpa-onnx/csrc/rknn/*.cc'
+      - 'sherpa-onnx/c-api/c-api.h'
+      - 'sherpa-onnx/c-api/c-api.cc'
       - 'toolchains/aarch64-linux-gnu.toolchain.cmake'
   pull_request:
     branches:
@@ -20,9 +23,12 @@ on:
     paths:
       - '.github/workflows/rknn-linux-aarch64.yaml'
       - 'cmake/**'
-      - 'sherpa-onnx/csrc/*'
-      - 'sherpa-onnx/csrc/rknn/*'
-      - 'sherpa-onnx/c-api/*'
+      - 'sherpa-onnx/csrc/*.h'
+      - 'sherpa-onnx/csrc/*.cc'
+      - 'sherpa-onnx/csrc/rknn/*.h'
+      - 'sherpa-onnx/csrc/rknn/*.cc'
+      - 'sherpa-onnx/c-api/c-api.h'
+      - 'sherpa-onnx/c-api/c-api.cc'
       - 'toolchains/aarch64-linux-gnu.toolchain.cmake'
 
   workflow_dispatch:
@@ -125,8 +131,6 @@ jobs:
               make -j4 install
 
               rm -rf install/lib/pkgconfig
-              rm -fv install/lib/cargs.h
-              rm -fv install/lib/libcargs.so
             '
 
       - name: Display system info
@@ -244,6 +248,12 @@ jobs:
           overwrite: true
           file: sherpa-onnx-*linux-aarch64*.tar.bz2
 
+      - name: Get sherpa-onnx version
+        shell: bash
+        run: |
+          SHERPA_ONNX_VERSION=v$(grep "SHERPA_ONNX_VERSION" ./CMakeLists.txt | cut -d " " -f 2 | cut -d '"' -f 2)
+          echo "SHERPA_ONNX_VERSION=$SHERPA_ONNX_VERSION" >> "$GITHUB_ENV"
+          echo "SHERPA_ONNX_VERSION: $SHERPA_ONNX_VERSION"
       - name: Release pre-compiled binaries and libs for rknn linux aarch64
         if: github.repository_owner == 'csukuangfj' && github.event_name == 'push' && contains(github.ref, 'refs/tags/')
         uses: svenstaro/upload-release-action@v2
@@ -253,10 +263,10 @@ jobs:
           file: sherpa-onnx-*linux-aarch64*.tar.bz2
           repo_name: k2-fsa/sherpa-onnx
           repo_token: ${{ secrets.UPLOAD_GH_SHERPA_ONNX_TOKEN }}
-          tag: v1.12.13
+          tag: ${{ env.SHERPA_ONNX_VERSION }}
 
       - name: Test offline Moonshine
-        if: matrix.build_type != 'Debug'
+        if: matrix.build_type != 'Debug' && !startsWith(github.ref, 'refs/tags/')
         shell: bash
         run: |
           du -h -d1 .

@@ -1,5 +1,8 @@
 import {
   acceptWaveformOffline,
+  offlineStreamSetOption,
+  offlineStreamGetOption,
+  offlineStreamHasOption,
   createOfflineRecognizer,
   createOfflineStream,
   decodeOfflineStream,
@@ -24,6 +27,31 @@ export class OfflineStream {
   // sampleRate is a number
   acceptWaveform(obj: Samples) {
     acceptWaveformOffline(this.handle, obj)
+  }
+
+  /**
+   * Set a per-stream option; it overrides the config for this stream only.
+   * For example setOption('debug', '1') prints the per-utterance alignment
+   * info of this stream.
+   */
+  setOption(key: string, value: string): void {
+    offlineStreamSetOption(this.handle, key, value);
+  }
+
+  /**
+   * Get a string option of this stream. Returns an empty string if the
+   * option has not been set; use hasOption() to distinguish an unset
+   * option from an empty value.
+   */
+  getOption(key: string): string {
+    return offlineStreamGetOption(this.handle, key);
+  }
+
+  /**
+   * Check whether an option has been set on this stream.
+   */
+  hasOption(key: string): boolean {
+    return offlineStreamHasOption(this.handle, key);
   }
 }
 
@@ -56,11 +84,61 @@ export class OfflineDolphinModelConfig {
   public model: string = '';
 }
 
+export class OfflineOmnilingualAsrCtcModelConfig {
+  public model: string = '';
+}
+
+export class OfflineMedAsrCtcModelConfig {
+  public model: string = '';
+}
+
+export class OfflineFunASRNanoModelConfig {
+  public encoderAdaptor: string = '';
+  public llm: string = '';
+  public embedding: string = '';
+  public tokenizer: string = '';
+  public systemPrompt: string = '';
+  public userPrompt: string = '';
+  public maxNewTokens: number = 0;
+  public temperature: number = 1e-6;
+  public topP: number = 0.8;
+  public seed: number = 0;
+  public language: string = '';
+  public itn: number = 0;
+  public hotwords: string = '';
+}
+
+export class OfflineQwen3AsrModelConfig {
+  public convFrontend: string = '';
+  public encoder: string = '';
+  public decoder: string = '';
+  public tokenizer: string = '';
+  public maxTotalLen: number = 512;
+  public maxNewTokens: number = 64;
+  public temperature: number = 1e-6;
+  public topP: number = 0.8;
+  public seed: number = 42;
+  public hotwords: string = '';
+}
+
 export class OfflineZipformerCtcModelConfig {
   public model: string = '';
 }
 
 export class OfflineWenetCtcModelConfig {
+  public model: string = '';
+}
+
+export class OfflineFireRedAsrModelConfig {
+  public encoder: string = '';
+  public decoder: string = '';
+}
+
+export class OfflineFireRedAsrCtcModelConfig {
+  public model: string = '';
+}
+
+export class OfflineW2vBertCtcModelConfig {
   public model: string = '';
 }
 
@@ -70,6 +148,8 @@ export class OfflineWhisperModelConfig {
   public language: string = '';
   public task: string = 'transcribe';
   public tailPaddings: number = -1;
+  public enableTokenTimestamps: boolean = false;
+  public enableSegmentTimestamps: boolean = false;
 }
 
 export class OfflineCanaryModelConfig {
@@ -95,6 +175,17 @@ export class OfflineMoonshineModelConfig {
   public encoder: string = '';
   public uncachedDecoder: string = '';
   public cachedDecoder: string = '';
+  public mergedDecoder: string = '';
+}
+
+/**
+ * Exported Kaldi nnet3 (Vosk ONNX) model, shared by online/offline ASR.
+ * The directory supplies feature settings, decoder options, and vocabulary.
+ * Copy the exported model to the file system and create the recognizer without
+ * a resource manager; Kaldi models cannot be loaded directly from rawfiles.
+ */
+export class KaldiModelConfig {
+  public modelDir: string = '';
 }
 
 export class OfflineModelConfig {
@@ -113,15 +204,28 @@ export class OfflineModelConfig {
   public telespeechCtc: string = '';
   public senseVoice: OfflineSenseVoiceModelConfig = new OfflineSenseVoiceModelConfig();
   public moonshine: OfflineMoonshineModelConfig = new OfflineMoonshineModelConfig();
+  public fireRedAsr: OfflineFireRedAsrModelConfig = new OfflineFireRedAsrModelConfig();
   public dolphin: OfflineDolphinModelConfig = new OfflineDolphinModelConfig();
   public zipformerCtc: OfflineZipformerCtcModelConfig = new OfflineZipformerCtcModelConfig();
   public canary: OfflineCanaryModelConfig = new OfflineCanaryModelConfig();
   public wenetCtc: OfflineWenetCtcModelConfig = new OfflineWenetCtcModelConfig();
+  public omnilingual: OfflineOmnilingualAsrCtcModelConfig = new OfflineOmnilingualAsrCtcModelConfig();
+  public medasr: OfflineMedAsrCtcModelConfig = new OfflineMedAsrCtcModelConfig();
+  public funasrNano: OfflineFunASRNanoModelConfig = new OfflineFunASRNanoModelConfig();
+  public qwen3Asr: OfflineQwen3AsrModelConfig = new OfflineQwen3AsrModelConfig();
+  public fireRedAsrCtc: OfflineFireRedAsrCtcModelConfig = new OfflineFireRedAsrCtcModelConfig();
+  public w2vBertCtc: OfflineW2vBertCtcModelConfig = new OfflineW2vBertCtcModelConfig();
+  public kaldi: KaldiModelConfig = new KaldiModelConfig();
 }
 
 export class OfflineLMConfig {
   public model: string = '';
   public scale: number = 1.0;
+}
+
+export class OfflineCtcFstDecoderConfig {
+  public graph: string = '';
+  public maxActive: number = 3000;
 }
 
 export class OfflineRecognizerConfig {
@@ -130,12 +234,13 @@ export class OfflineRecognizerConfig {
   public lmConfig: OfflineLMConfig = new OfflineLMConfig();
   public decodingMethod: string = "greedy_search";
   public maxActivePaths: number = 4;
-  public hotwordsFfile: string = '';
+  public hotwordsFile: string = '';
   public hotwordsScore: number = 1.5;
   public ruleFsts: string = '';
   public ruleFars: string = '';
   public blankPenalty: number = 0;
   public hr: HomophoneReplacerConfig = new HomophoneReplacerConfig();
+  public ctcFstDecoderConfig: OfflineCtcFstDecoderConfig = new OfflineCtcFstDecoderConfig();
 }
 
 export class OfflineRecognizerResult {

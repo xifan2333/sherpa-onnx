@@ -1,7 +1,9 @@
 // scripts/node-addon-api/src/audio-tagging.cc
 //
 // Copyright (c)  2024  Xiaomi Corporation
+#include <algorithm>
 #include <sstream>
+#include <string>
 
 #include "macros.h"  // NOLINT
 #include "napi.h"    // NOLINT
@@ -39,14 +41,7 @@ static SherpaOnnxAudioTaggingModelConfig GetAudioTaggingModelConfig(
 
   SHERPA_ONNX_ASSIGN_ATTR_INT32(num_threads, numThreads);
 
-  if (o.Has("debug") &&
-      (o.Get("debug").IsNumber() || o.Get("debug").IsBoolean())) {
-    if (o.Get("debug").IsBoolean()) {
-      c.debug = o.Get("debug").As<Napi::Boolean>().Value();
-    } else {
-      c.debug = o.Get("debug").As<Napi::Number>().Int32Value();
-    }
-  }
+  SHERPA_ONNX_ASSIGN_ATTR_BOOL(debug, debug);
   SHERPA_ONNX_ASSIGN_ATTR_STR(provider, provider);
 
   return c;
@@ -88,7 +83,8 @@ static Napi::External<SherpaOnnxAudioTagging> CreateAudioTaggingWrapper(
   SHERPA_ONNX_DELETE_C_STR(c.labels);
 
   if (!at) {
-    Napi::TypeError::New(env, "Please check your config!")
+    Napi::TypeError::New(
+        env, ConfigErrorMessage(info[0], "Failed to create audio tagging."))
         .ThrowAsJavaScriptException();
 
     return {};

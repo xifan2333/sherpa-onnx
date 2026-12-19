@@ -8,6 +8,7 @@
 
 #include "sherpa-onnx/csrc/offline-tts-supertonic-unicode-processor.h"
 
+#include <algorithm>
 #include <array>
 #include <cctype>
 #include <cstddef>
@@ -28,6 +29,7 @@
 
 #include "sherpa-onnx/csrc/file-utils.h"
 #include "sherpa-onnx/csrc/macros.h"
+#include "sherpa-onnx/csrc/offline-tts-supertonic-nfkd-table.h"
 #include "sherpa-onnx/csrc/text-utils.h"
 
 namespace sherpa_onnx {
@@ -45,161 +47,26 @@ static constexpr int32_t kHangulNcount = kHangulVcount * kHangulTcount;  // 588
 static constexpr int32_t kHangulScount =
     kHangulLcount * kHangulNcount;  // 11172  // NOLINT
 
-// Latin NFKD decompositions via switch (no static map allocation).
-// Returns true if codepoint was decomposed, false otherwise.
-static bool DecomposeLatin(uint32_t codepoint, std::vector<uint16_t> *out) {
-  auto push2 = [&](uint16_t a, uint16_t b) {
-    out->push_back(a);
-    out->push_back(b);
-  };
-  switch (codepoint) {
-    case 0x00C1:
-      push2(0x0041, 0x0301);
-      return true;
-    case 0x00C9:
-      push2(0x0045, 0x0301);
-      return true;
-    case 0x00CD:
-      push2(0x0049, 0x0301);
-      return true;
-    case 0x00D3:
-      push2(0x004F, 0x0301);
-      return true;
-    case 0x00DA:
-      push2(0x0055, 0x0301);
-      return true;
-    case 0x00E1:
-      push2(0x0061, 0x0301);
-      return true;
-    case 0x00E9:
-      push2(0x0065, 0x0301);
-      return true;
-    case 0x00ED:
-      push2(0x0069, 0x0301);
-      return true;
-    case 0x00F3:
-      push2(0x006F, 0x0301);
-      return true;
-    case 0x00FA:
-      push2(0x0075, 0x0301);
-      return true;
-    case 0x00C0:
-      push2(0x0041, 0x0300);
-      return true;
-    case 0x00C8:
-      push2(0x0045, 0x0300);
-      return true;
-    case 0x00CC:
-      push2(0x0049, 0x0300);
-      return true;
-    case 0x00D2:
-      push2(0x004F, 0x0300);
-      return true;
-    case 0x00D9:
-      push2(0x0055, 0x0300);
-      return true;
-    case 0x00E0:
-      push2(0x0061, 0x0300);
-      return true;
-    case 0x00E8:
-      push2(0x0065, 0x0300);
-      return true;
-    case 0x00EC:
-      push2(0x0069, 0x0300);
-      return true;
-    case 0x00F2:
-      push2(0x006F, 0x0300);
-      return true;
-    case 0x00F9:
-      push2(0x0075, 0x0300);
-      return true;
-    case 0x00C2:
-      push2(0x0041, 0x0302);
-      return true;
-    case 0x00CA:
-      push2(0x0045, 0x0302);
-      return true;
-    case 0x00CE:
-      push2(0x0049, 0x0302);
-      return true;
-    case 0x00D4:
-      push2(0x004F, 0x0302);
-      return true;
-    case 0x00DB:
-      push2(0x0055, 0x0302);
-      return true;
-    case 0x00E2:
-      push2(0x0061, 0x0302);
-      return true;
-    case 0x00EA:
-      push2(0x0065, 0x0302);
-      return true;
-    case 0x00EE:
-      push2(0x0069, 0x0302);
-      return true;
-    case 0x00F4:
-      push2(0x006F, 0x0302);
-      return true;
-    case 0x00FB:
-      push2(0x0075, 0x0302);
-      return true;
-    case 0x00C3:
-      push2(0x0041, 0x0303);
-      return true;
-    case 0x00D1:
-      push2(0x004E, 0x0303);
-      return true;
-    case 0x00D5:
-      push2(0x004F, 0x0303);
-      return true;
-    case 0x00E3:
-      push2(0x0061, 0x0303);
-      return true;
-    case 0x00F1:
-      push2(0x006E, 0x0303);
-      return true;
-    case 0x00F5:
-      push2(0x006F, 0x0303);
-      return true;
-    case 0x00C4:
-      push2(0x0041, 0x0308);
-      return true;
-    case 0x00CB:
-      push2(0x0045, 0x0308);
-      return true;
-    case 0x00CF:
-      push2(0x0049, 0x0308);
-      return true;
-    case 0x00D6:
-      push2(0x004F, 0x0308);
-      return true;
-    case 0x00DC:
-      push2(0x0055, 0x0308);
-      return true;
-    case 0x00E4:
-      push2(0x0061, 0x0308);
-      return true;
-    case 0x00EB:
-      push2(0x0065, 0x0308);
-      return true;
-    case 0x00EF:
-      push2(0x0069, 0x0308);
-      return true;
-    case 0x00F6:
-      push2(0x006F, 0x0308);
-      return true;
-    case 0x00FC:
-      push2(0x0075, 0x0308);
-      return true;
-    case 0x00C7:
-      push2(0x0043, 0x0327);
-      return true;
-    case 0x00E7:
-      push2(0x0063, 0x0327);
-      return true;
-    default:
-      return false;
+// Look up the generated NFKD table (BMP, Hangul excluded). The reference
+// implementation of Supertonic applies unicodedata.normalize("NFKD", text)
+// before indexing, and the unicode indexer only knows decomposed characters:
+// precomposed ones (e.g. Romanian ă/ș/ț, Czech č, Polish ą) map to -1 and
+// would be silently dropped without this step.
+// Returns true if the codepoint was decomposed, false otherwise.
+static bool DecomposeNfkd(uint32_t codepoint, std::vector<uint16_t> *out) {
+  if (codepoint > 0xFFFF) return false;
+
+  const uint16_t *first = kNfkdCodepoints;
+  const uint16_t *last = kNfkdCodepoints + kNfkdTableSize;
+  const uint16_t *it =
+      std::lower_bound(first, last, static_cast<uint16_t>(codepoint));
+  if (it == last || *it != codepoint) return false;
+
+  int32_t i = static_cast<int32_t>(it - first);
+  for (int32_t k = kNfkdOffsets[i]; k != kNfkdOffsets[i + 1]; ++k) {
+    out->push_back(kNfkdPool[k]);
   }
+  return true;
 }
 
 static void DecomposeCharacter(uint32_t codepoint,
@@ -218,7 +85,7 @@ static void DecomposeCharacter(uint32_t codepoint,
     return;
   }
 
-  if (DecomposeLatin(codepoint, output)) return;
+  if (DecomposeNfkd(codepoint, output)) return;
 
   if (codepoint > 0xFFFF) return;
   output->push_back(static_cast<uint16_t>(codepoint));
@@ -337,9 +204,34 @@ SupertonicUnicodeProcessor::SupertonicUnicodeProcessor(
   indexer_ = LoadIndexerFromPathImpl(buf, unicode_indexer_path);
 }
 
+void SupertonicUnicodeProcessor::DecomposeCodepoint(
+    uint32_t codepoint, std::vector<uint16_t> *output) {
+  DecomposeCharacter(codepoint, output);
+}
+
 std::string SupertonicUnicodeProcessor::PreprocessText(
-    const std::string &text, const std::string &lang) const {
-  std::string result = text;
+    const std::string &text, const std::string &lang) {
+  // Like the reference, normalize to NFKD first, so that full-width
+  // punctuation and spaces are plain ASCII by the time the replacements and
+  // the final period check run. Then drop emoji: DecomposeCharacter already
+  // drops everything above the BMP, which leaves U+2600 to U+27BF.
+  //
+  // Two of the replacements below have keys that NFKD changes, so they are
+  // applied first and keep their effect. Otherwise U+2011 would reach the
+  // model as U+2010, which the supertonic and supertonic-2 indexers do not
+  // have, and U+00B4 as a space plus a combining acute.
+  std::string raw = text;
+  ReplaceString(&raw, "´", "'");
+  ReplaceString(&raw, "‑", "-");
+
+  std::string result;
+  result.reserve(raw.size());
+  for (uint16_t cp : TextToUnicodeValues(raw)) {
+    if (cp >= 0x2600 && cp <= 0x27BF) {
+      continue;
+    }
+    result += Utf32ToUtf8(static_cast<char32_t>(cp));
+  }
 
   static constexpr std::array<std::pair<const char *, const char *>, 25>
       replacements = {{
@@ -374,25 +266,6 @@ std::string SupertonicUnicodeProcessor::PreprocessText(
     ReplaceString(&result, repl.first, repl.second);
   }
 
-  // Remove some U+1Fxxx emoji/symbols (4-byte UTF-8 sequences: F0 9F 80-BF
-  // 80-BF). Note: This only removes a subset of emoji (U+1F000-U+1FFFF), not
-  // all emoji. Optimized: manual scanning instead of regex.
-  std::string emoji_removed;
-  emoji_removed.reserve(result.size());
-  for (size_t i = 0; i < result.size();) {
-    if (i + 3 < result.size() &&
-        static_cast<unsigned char>(result[i]) == 0xF0 &&
-        static_cast<unsigned char>(result[i + 1]) == 0x9F &&
-        (static_cast<unsigned char>(result[i + 2]) & 0xC0) == 0x80 &&
-        (static_cast<unsigned char>(result[i + 3]) & 0xC0) == 0x80) {
-      i += 4;  // Skip emoji
-    } else {
-      emoji_removed += result[i];
-      ++i;
-    }
-  }
-  result = std::move(emoji_removed);
-
   // Fix spacing around punctuation (optimized: single pass)
   std::string punct_fixed;
   punct_fixed.reserve(result.size());
@@ -410,27 +283,21 @@ std::string SupertonicUnicodeProcessor::PreprocessText(
   }
   result = std::move(punct_fixed);
 
-  // Collapse adjacent duplicate quotes ("" -> ", '' -> ') while preserving
-  // normal paired quotes. Discard backticks. Single-pass O(n) algorithm.
+  // Collapse each run of the same quote into one ("" -> ", ''' -> '), like
+  // the reference's while loops, while preserving normal paired quotes.
+  // Discard backticks. Single-pass O(n) algorithm.
   std::string quotes_fixed;
   quotes_fixed.reserve(result.size());
-  for (size_t i = 0; i < result.size(); ++i) {
-    if (result[i] == '`') {
+  for (char c : result) {
+    if (c == '`') {
       // Skip backticks
       continue;
     }
-    if (result[i] == '"' && i + 1 < result.size() && result[i + 1] == '"') {
-      // Collapse adjacent double quotes: "" -> "
-      quotes_fixed += '"';
-      ++i;  // Skip the second quote
-    } else if (result[i] == '\'' && i + 1 < result.size() &&
-               result[i + 1] == '\'') {
-      // Collapse adjacent single quotes: '' -> '
-      quotes_fixed += '\'';
-      ++i;  // Skip the second quote
-    } else {
-      quotes_fixed += result[i];
+    if ((c == '"' || c == '\'') && !quotes_fixed.empty() &&
+        quotes_fixed.back() == c) {
+      continue;
     }
+    quotes_fixed += c;
   }
   result = std::move(quotes_fixed);
 
@@ -462,7 +329,7 @@ std::string SupertonicUnicodeProcessor::PreprocessText(
       ends_with_punct = IsEndingPunctuationCodepoint(LastCodepointUtf8(result));
     }
     if (!ends_with_punct) {
-      result += ".";
+      result += '.';
     }
   }
 
@@ -473,7 +340,7 @@ std::string SupertonicUnicodeProcessor::PreprocessText(
 }
 
 std::vector<uint16_t> SupertonicUnicodeProcessor::TextToUnicodeValues(
-    const std::string &text) const {
+    const std::string &text) {
   std::vector<uint16_t> unicode_values;
   size_t i = 0;
 

@@ -25,6 +25,10 @@ wget https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/ten-vad.
 
 Please replace --silero-vad-model with --ten-vad-model below to use ten-vad.
 
+To use FireRedVAD, download fire_red_vad.onnx from
+https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models and pass
+--fire-red-vad-model=/path/to/fire_red_vad.onnx.
+
 (1) For paraformer
 
     ./python-api-examples/generate-subtitles.py  \
@@ -80,8 +84,8 @@ Please replace --silero-vad-model with --ten-vad-model below to use ten-vad.
 
 ./python-api-examples/generate-subtitles.py  \
   --silero-vad-model=/path/to/silero_vad.onnx \
-  --sense-voice=./sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/model.onnx \
-  --tokens=./sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/tokens.txt \
+  --sense-voice=./sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17/model.int8.onnx \
+  --tokens=./sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17/tokens.txt \
   --num-threads=2 \
   /path/to/test.mp4
 
@@ -115,18 +119,54 @@ Please replace --silero-vad-model with --ten-vad-model below to use ten-vad.
   --model-type nemo_transducer \
   /path/to/test.mp4
 
+(9) For FireRedAsr CTC models
+
+./python-api-examples/generate-subtitles.py  \
+  --silero-vad-model=./silero_vad.onnx \
+  --fire-red-asr-ctc=./sherpa-onnx-fire-red-asr2-ctc-zh_en-int8-2026-02-25/model.int8.onnx \
+  --tokens=./sherpa-onnx-fire-red-asr2-ctc-zh_en-int8-2026-02-25/tokens.txt \
+  --num-threads=2 \
+  /path/to/test.mp4
+
+(10) For FunASR Nano models
+
+./python-api-examples/generate-subtitles.py  \
+  --silero-vad-model=./silero_vad.onnx \
+  --funasr-nano-encoder-adaptor=./sherpa-onnx-funasr-nano-int8-2025-12-30/encoder_adaptor.int8.onnx \
+  --funasr-nano-llm=./sherpa-onnx-funasr-nano-int8-2025-12-30/llm.int8.onnx \
+  --funasr-nano-tokenizer=./sherpa-onnx-funasr-nano-int8-2025-12-30/Qwen3-0.6B \
+  --funasr-nano-embedding=./sherpa-onnx-funasr-nano-int8-2025-12-30/embedding.int8.onnx \
+  --num-threads=2 \
+  /path/to/test.mp4
+
+(11) For Qwen3 ASR models
+
+See https://k2-fsa.github.io/sherpa/onnx/qwen3-asr/pretrained.html#sherpa-onnx-qwen3-asr-0-6b-int8-2026-03-25
+
+./python-api-examples/generate-subtitles.py  \
+  --silero-vad-model=./silero_vad.onnx \
+  --qwen3-asr-conv-frontend=./sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25/conv_frontend.onnx \
+  --qwen3-asr-encoder=./sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25/encoder.int8.onnx \
+  --qwen3-asr-decoder=./sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25/decoder.int8.onnx \
+  --qwen3-asr-tokenizer=./sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25/tokenizer \
+  --num-threads=2 \
+  /path/to/test.mp4
+
+Use --start-time-seconds=60 to start decoding at one minute into the input.
+Subtitle timestamps remain relative to the beginning of the original file.
+
 Please refer to
 https://k2-fsa.github.io/sherpa/onnx/index.html
 to install sherpa-onnx and to download non-streaming pre-trained models
 used in this file.
 """
+
 import argparse
 import datetime as dt
 import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
-from datetime import timedelta
 from pathlib import Path
 
 import numpy as np
@@ -148,6 +188,12 @@ def get_args():
         "--ten-vad-model",
         type=str,
         help="Path to ten-vad.onnx",
+    )
+
+    parser.add_argument(
+        "--fire-red-vad-model",
+        type=str,
+        help="Path to fire_red_vad.onnx.",
     )
 
     parser.add_argument(
@@ -203,6 +249,69 @@ def get_args():
         default="",
         type=str,
         help="Path to the CTC model.onnx from WeNet",
+    )
+
+    parser.add_argument(
+        "--fire-red-asr-ctc",
+        default="",
+        type=str,
+        help="Path to the FireRedAsr CTC model.onnx",
+    )
+
+    parser.add_argument(
+        "--funasr-nano-encoder-adaptor",
+        default="",
+        type=str,
+        help="Path to FunASR Nano encoder_adaptor.onnx",
+    )
+
+    parser.add_argument(
+        "--funasr-nano-llm",
+        default="",
+        type=str,
+        help="Path to FunASR Nano llm.onnx",
+    )
+
+    parser.add_argument(
+        "--funasr-nano-tokenizer",
+        default="",
+        type=str,
+        help="Path to FunASR Nano tokenizer directory (e.g., Qwen3-0.6B)",
+    )
+
+    parser.add_argument(
+        "--funasr-nano-embedding",
+        default="",
+        type=str,
+        help="Path to FunASR Nano embedding.onnx",
+    )
+
+    parser.add_argument(
+        "--qwen3-asr-conv-frontend",
+        default="",
+        type=str,
+        help="Path to Qwen3 ASR conv_frontend.onnx",
+    )
+
+    parser.add_argument(
+        "--qwen3-asr-encoder",
+        default="",
+        type=str,
+        help="Path to Qwen3 ASR encoder.onnx",
+    )
+
+    parser.add_argument(
+        "--qwen3-asr-decoder",
+        default="",
+        type=str,
+        help="Path to Qwen3 ASR decoder.onnx",
+    )
+
+    parser.add_argument(
+        "--qwen3-asr-tokenizer",
+        default="",
+        type=str,
+        help="Path to Qwen3 ASR tokenizer directory",
     )
 
     parser.add_argument(
@@ -333,6 +442,21 @@ def get_args():
     )
 
     parser.add_argument(
+        "--max-duration-seconds",
+        type=float,
+        default=0,
+        help="""Process at most N seconds after --start-time-seconds. Use 0 to
+        process the rest of the file.""",
+    )
+
+    parser.add_argument(
+        "--start-time-seconds",
+        type=float,
+        default=0,
+        help="Start decoding at this time in the input file.",
+    )
+
+    parser.add_argument(
         "sound_file",
         type=str,
         help="The input sound file to generate subtitles ",
@@ -342,7 +466,7 @@ def get_args():
 
 
 def assert_file_exists(filename: str):
-    assert Path(filename).is_file(), (
+    assert Path(filename).exists(), (
         f"{filename} does not exist!\n"
         "Please refer to "
         "https://k2-fsa.github.io/sherpa/onnx/pretrained_models/index.html to download it"
@@ -358,12 +482,17 @@ def create_recognizer(args) -> sherpa_onnx.OfflineRecognizer:
         assert len(args.whisper_decoder) == 0, args.whisper_decoder
         assert len(args.fire_red_asr_encoder) == 0, args.fire_red_asr_encoder
         assert len(args.fire_red_asr_decoder) == 0, args.fire_red_asr_decoder
+        assert len(args.fire_red_asr_ctc) == 0, args.fire_red_asr_ctc
+        assert (
+            len(args.funasr_nano_encoder_adaptor) == 0
+        ), args.funasr_nano_encoder_adaptor
         assert len(args.moonshine_preprocessor) == 0, args.moonshine_preprocessor
         assert len(args.moonshine_encoder) == 0, args.moonshine_encoder
         assert (
             len(args.moonshine_uncached_decoder) == 0
         ), args.moonshine_uncached_decoder
         assert len(args.moonshine_cached_decoder) == 0, args.moonshine_cached_decoder
+        assert len(args.qwen3_asr_conv_frontend) == 0, args.qwen3_asr_conv_frontend
 
         assert_file_exists(args.encoder)
         assert_file_exists(args.decoder)
@@ -388,12 +517,17 @@ def create_recognizer(args) -> sherpa_onnx.OfflineRecognizer:
         assert len(args.whisper_decoder) == 0, args.whisper_decoder
         assert len(args.fire_red_asr_encoder) == 0, args.fire_red_asr_encoder
         assert len(args.fire_red_asr_decoder) == 0, args.fire_red_asr_decoder
+        assert len(args.fire_red_asr_ctc) == 0, args.fire_red_asr_ctc
+        assert (
+            len(args.funasr_nano_encoder_adaptor) == 0
+        ), args.funasr_nano_encoder_adaptor
         assert len(args.moonshine_preprocessor) == 0, args.moonshine_preprocessor
         assert len(args.moonshine_encoder) == 0, args.moonshine_encoder
         assert (
             len(args.moonshine_uncached_decoder) == 0
         ), args.moonshine_uncached_decoder
         assert len(args.moonshine_cached_decoder) == 0, args.moonshine_cached_decoder
+        assert len(args.qwen3_asr_conv_frontend) == 0, args.qwen3_asr_conv_frontend
 
         assert_file_exists(args.paraformer)
 
@@ -412,12 +546,17 @@ def create_recognizer(args) -> sherpa_onnx.OfflineRecognizer:
         assert len(args.whisper_decoder) == 0, args.whisper_decoder
         assert len(args.fire_red_asr_encoder) == 0, args.fire_red_asr_encoder
         assert len(args.fire_red_asr_decoder) == 0, args.fire_red_asr_decoder
+        assert len(args.fire_red_asr_ctc) == 0, args.fire_red_asr_ctc
+        assert (
+            len(args.funasr_nano_encoder_adaptor) == 0
+        ), args.funasr_nano_encoder_adaptor
         assert len(args.moonshine_preprocessor) == 0, args.moonshine_preprocessor
         assert len(args.moonshine_encoder) == 0, args.moonshine_encoder
         assert (
             len(args.moonshine_uncached_decoder) == 0
         ), args.moonshine_uncached_decoder
         assert len(args.moonshine_cached_decoder) == 0, args.moonshine_cached_decoder
+        assert len(args.qwen3_asr_conv_frontend) == 0, args.qwen3_asr_conv_frontend
 
         assert_file_exists(args.sense_voice)
         recognizer = sherpa_onnx.OfflineRecognizer.from_sense_voice(
@@ -432,12 +571,17 @@ def create_recognizer(args) -> sherpa_onnx.OfflineRecognizer:
         assert len(args.whisper_decoder) == 0, args.whisper_decoder
         assert len(args.fire_red_asr_encoder) == 0, args.fire_red_asr_encoder
         assert len(args.fire_red_asr_decoder) == 0, args.fire_red_asr_decoder
+        assert len(args.fire_red_asr_ctc) == 0, args.fire_red_asr_ctc
+        assert (
+            len(args.funasr_nano_encoder_adaptor) == 0
+        ), args.funasr_nano_encoder_adaptor
         assert len(args.moonshine_preprocessor) == 0, args.moonshine_preprocessor
         assert len(args.moonshine_encoder) == 0, args.moonshine_encoder
         assert (
             len(args.moonshine_uncached_decoder) == 0
         ), args.moonshine_uncached_decoder
         assert len(args.moonshine_cached_decoder) == 0, args.moonshine_cached_decoder
+        assert len(args.qwen3_asr_conv_frontend) == 0, args.qwen3_asr_conv_frontend
 
         assert_file_exists(args.wenet_ctc)
 
@@ -455,12 +599,17 @@ def create_recognizer(args) -> sherpa_onnx.OfflineRecognizer:
         assert_file_exists(args.whisper_decoder)
         assert len(args.fire_red_asr_encoder) == 0, args.fire_red_asr_encoder
         assert len(args.fire_red_asr_decoder) == 0, args.fire_red_asr_decoder
+        assert len(args.fire_red_asr_ctc) == 0, args.fire_red_asr_ctc
+        assert (
+            len(args.funasr_nano_encoder_adaptor) == 0
+        ), args.funasr_nano_encoder_adaptor
         assert len(args.moonshine_preprocessor) == 0, args.moonshine_preprocessor
         assert len(args.moonshine_encoder) == 0, args.moonshine_encoder
         assert (
             len(args.moonshine_uncached_decoder) == 0
         ), args.moonshine_uncached_decoder
         assert len(args.moonshine_cached_decoder) == 0, args.moonshine_cached_decoder
+        assert len(args.qwen3_asr_conv_frontend) == 0, args.qwen3_asr_conv_frontend
 
         recognizer = sherpa_onnx.OfflineRecognizer.from_whisper(
             encoder=args.whisper_encoder,
@@ -476,6 +625,11 @@ def create_recognizer(args) -> sherpa_onnx.OfflineRecognizer:
     elif args.moonshine_preprocessor:
         assert len(args.fire_red_asr_encoder) == 0, args.fire_red_asr_encoder
         assert len(args.fire_red_asr_decoder) == 0, args.fire_red_asr_decoder
+        assert len(args.fire_red_asr_ctc) == 0, args.fire_red_asr_ctc
+        assert (
+            len(args.funasr_nano_encoder_adaptor) == 0
+        ), args.funasr_nano_encoder_adaptor
+        assert len(args.qwen3_asr_conv_frontend) == 0, args.qwen3_asr_conv_frontend
         assert_file_exists(args.moonshine_preprocessor)
         assert_file_exists(args.moonshine_encoder)
         assert_file_exists(args.moonshine_uncached_decoder)
@@ -492,6 +646,8 @@ def create_recognizer(args) -> sherpa_onnx.OfflineRecognizer:
             debug=args.debug,
         )
     elif args.fire_red_asr_encoder:
+        assert len(args.qwen3_asr_conv_frontend) == 0, args.qwen3_asr_conv_frontend
+
         recognizer = sherpa_onnx.OfflineRecognizer.from_fire_red_asr(
             encoder=args.fire_red_asr_encoder,
             decoder=args.fire_red_asr_decoder,
@@ -500,10 +656,64 @@ def create_recognizer(args) -> sherpa_onnx.OfflineRecognizer:
             decoding_method=args.decoding_method,
             debug=args.debug,
         )
+    elif args.fire_red_asr_ctc:
+        assert (
+            len(args.funasr_nano_encoder_adaptor) == 0
+        ), args.funasr_nano_encoder_adaptor
+        assert len(args.qwen3_asr_conv_frontend) == 0, args.qwen3_asr_conv_frontend
+
+        assert_file_exists(args.fire_red_asr_ctc)
+
+        recognizer = sherpa_onnx.OfflineRecognizer.from_fire_red_asr_ctc(
+            model=args.fire_red_asr_ctc,
+            tokens=args.tokens,
+            num_threads=args.num_threads,
+            decoding_method=args.decoding_method,
+            debug=args.debug,
+        )
+    elif args.funasr_nano_encoder_adaptor:
+        assert len(args.qwen3_asr_conv_frontend) == 0, args.qwen3_asr_conv_frontend
+
+        assert_file_exists(args.funasr_nano_encoder_adaptor)
+        assert_file_exists(args.funasr_nano_llm)
+        assert_file_exists(args.funasr_nano_tokenizer)
+        assert_file_exists(args.funasr_nano_embedding)
+
+        recognizer = sherpa_onnx.OfflineRecognizer.from_funasr_nano(
+            encoder_adaptor=args.funasr_nano_encoder_adaptor,
+            llm=args.funasr_nano_llm,
+            embedding=args.funasr_nano_embedding,
+            tokenizer=args.funasr_nano_tokenizer,
+            num_threads=args.num_threads,
+            debug=args.debug,
+        )
+    elif args.qwen3_asr_conv_frontend:
+        assert_file_exists(args.qwen3_asr_conv_frontend)
+        assert_file_exists(args.qwen3_asr_encoder)
+        assert_file_exists(args.qwen3_asr_decoder)
+        assert_file_exists(args.qwen3_asr_tokenizer)
+
+        recognizer = sherpa_onnx.OfflineRecognizer.from_qwen3_asr(
+            conv_frontend=args.qwen3_asr_conv_frontend,
+            encoder=args.qwen3_asr_encoder,
+            decoder=args.qwen3_asr_decoder,
+            tokenizer=args.qwen3_asr_tokenizer,
+            num_threads=args.num_threads,
+            debug=args.debug,
+        )
     else:
         raise ValueError("Please specify at least one model")
 
     return recognizer
+
+
+def format_timestamp(seconds: float) -> str:
+    """Format seconds as an SRT timestamp, i.e., HH:MM:SS,mmm"""
+    ms = round(seconds * 1000)
+    hours, ms = divmod(ms, 3600 * 1000)
+    minutes, ms = divmod(ms, 60 * 1000)
+    seconds, ms = divmod(ms, 1000)
+    return f"{hours:02d}:{minutes:02d}:{seconds:02d},{ms:03d}"
 
 
 @dataclass
@@ -517,10 +727,9 @@ class Segment:
         return self.start + self.duration
 
     def __str__(self):
-        s = f"{timedelta(seconds=self.start)}"[:-3]
+        s = format_timestamp(self.start)
         s += " --> "
-        s += f"{timedelta(seconds=self.end)}"[:-3]
-        s = s.replace(".", ",")
+        s += format_timestamp(self.end)
         s += "\n"
         s += self.text
         return s
@@ -528,18 +737,36 @@ class Segment:
 
 def main():
     args = get_args()
-    assert_file_exists(args.tokens)
-    if args.silero_vad_model:
-        assert_file_exists(args.silero_vad_model)
-    elif args.ten_vad_model:
-        assert_file_exists(args.ten_vad_model)
-    else:
-        raise ValueError("You need to supply one vad model")
+    if args.start_time_seconds < 0:
+        raise ValueError("--start-time-seconds must be non-negative")
+    if not args.funasr_nano_encoder_adaptor and not args.qwen3_asr_conv_frontend:
+        assert_file_exists(args.tokens)
+    vad_models = [
+        args.silero_vad_model,
+        args.ten_vad_model,
+        args.fire_red_vad_model,
+    ]
+    selected_vad_models = [model for model in vad_models if model]
+    if len(selected_vad_models) != 1:
+        raise ValueError(
+            "Please supply exactly one of --silero-vad-model, "
+            "--ten-vad-model, or --fire-red-vad-model"
+        )
+    assert_file_exists(selected_vad_models[0])
 
     assert args.num_threads > 0, args.num_threads
 
     if not Path(args.sound_file).is_file():
         raise ValueError(f"{args.sound_file} does not exist")
+
+    srt_filename = Path(args.sound_file).with_suffix(".srt")
+    txt_filename = Path(args.sound_file).with_suffix(".txt")
+
+    existing = [p for p in (srt_filename, txt_filename) if p.exists()]
+    if existing:
+        for p in existing:
+            print(f"warning: {p} exists!", file=sys.stderr)
+        sys.exit("Please delete or rename the file(s) above first!")
 
     assert (
         args.sample_rate == 16000
@@ -547,10 +774,27 @@ def main():
 
     recognizer = create_recognizer(args)
 
+    max_duration = args.max_duration_seconds
+    if max_duration and max_duration > 0:
+        print(
+            f"At most {max_duration} seconds after the start time are processed! "
+            "Use --max-duration-seconds=0 for the rest of the file."
+        )
+    else:
+        max_duration = 0
+
     ffmpeg_cmd = [
         "ffmpeg",
+    ]
+    if args.start_time_seconds > 0:
+        ffmpeg_cmd += ["-ss", f"{args.start_time_seconds}"]
+    ffmpeg_cmd += [
         "-i",
         args.sound_file,
+    ]
+    if max_duration > 0:
+        ffmpeg_cmd += ["-t", f"{max_duration}"]
+    ffmpeg_cmd += [
         "-f",
         "s16le",
         "-acodec",
@@ -568,8 +812,6 @@ def main():
 
     frames_per_read = int(args.sample_rate * 100)  # 100 second
 
-    stream = recognizer.create_stream()
-
     config = sherpa_onnx.VadModelConfig()
     if args.silero_vad_model:
         config.silero_vad.model = args.silero_vad_model
@@ -581,11 +823,9 @@ def main():
         # the threshold to 0.9 internally. After detecting this segment,
         # it resets the threshold to its original value.
         config.silero_vad.max_speech_duration = 5  # seconds
-        config.sample_rate = args.sample_rate
 
-        window_size = config.silero_vad.window_size
         print("use silero-vad")
-    else:
+    elif args.ten_vad_model:
         config.ten_vad.model = args.ten_vad_model
         config.ten_vad.threshold = 0.2
         config.ten_vad.min_silence_duration = 0.25  # seconds
@@ -595,13 +835,19 @@ def main():
         # the threshold to 0.9 internally. After detecting this segment,
         # it resets the threshold to its original value.
         config.ten_vad.max_speech_duration = 5  # seconds
-        config.sample_rate = args.sample_rate
 
-        window_size = config.ten_vad.window_size
         print("use ten-vad")
+    else:
+        config.fire_red_vad.model = args.fire_red_vad_model
+        config.fire_red_vad.threshold = 0.1
+        config.fire_red_vad.min_silence_duration = 0.25  # seconds
+        config.fire_red_vad.min_speech_duration = 0.25  # seconds
+        config.fire_red_vad.max_speech_duration = 20  # seconds
 
-    buffer = []
+        print("use fire-red-vad")
+
     vad = sherpa_onnx.VoiceActivityDetector(config, buffer_size_in_seconds=100)
+    vad_stream = vad.create_stream()
 
     segment_list = []
 
@@ -615,7 +861,7 @@ def main():
         # *2 because int16_t has two bytes
         data = process.stdout.read(frames_per_read * 2)
         if not data:
-            vad.flush()
+            vad.flush(vad_stream)
             is_eof = True
         else:
             samples = np.frombuffer(data, dtype=np.int16)
@@ -623,59 +869,51 @@ def main():
 
             num_processed_samples += samples.shape[0]
 
-            buffer = np.concatenate([buffer, samples])
-            while len(buffer) > window_size:
-                vad.accept_waveform(buffer[:window_size])
-                buffer = buffer[window_size:]
+            vad_stream.accept_waveform(args.sample_rate, samples)
 
-                if False:
-                    # If you want to process the speech segment as soon as
-                    # speech is detected, you can use
-                    current_segment = vad.current_segment
-                    if len(current_segment.samples) > 0:
-                        print(
-                            f"speech starts at {current_segment.start/16000} seconds: ",
-                            f"duration {len(current_segment.samples)/16000} seconds",
-                        )
+        while vad.is_ready(vad_stream) or not vad.empty(vad_stream):
+            if vad.is_ready(vad_stream):
+                vad.process(vad_stream)
 
-        streams = []
-        segments = []
-        while not vad.empty():
-            segment = Segment(
-                start=vad.front.start / args.sample_rate,
-                duration=len(vad.front.samples) / args.sample_rate,
-            )
-            segments.append(segment)
-
-            stream = recognizer.create_stream()
-            stream.accept_waveform(args.sample_rate, vad.front.samples)
-
-            streams.append(stream)
-
-            vad.pop()
-
-        for s in streams:
-            recognizer.decode_stream(s)
-
-        for seg, stream in zip(segments, streams):
-            seg.text = stream.result.text
-            if seg.text in (".", "The."):
-                continue
-            segment_list.append(seg)
+            while not vad.empty(vad_stream):
+                speech = vad.front_of(vad_stream)
+                vad.pop(vad_stream)
+                stream = recognizer.create_stream()
+                stream.accept_waveform(vad.sample_rate, speech.samples)
+                recognizer.decode_stream(stream)
+                text = stream.result.text
+                if text in (".", "The."):
+                    continue
+                segment = Segment(
+                    start=args.start_time_seconds
+                    + speech.start / vad.sample_rate,
+                    duration=len(speech.samples) / vad.sample_rate,
+                )
+                segment.text = text
+                segment_list.append(segment)
 
     end_t = dt.datetime.now()
     elapsed_seconds = (end_t - start_t).total_seconds()
     duration = num_processed_samples / 16000
     rtf = elapsed_seconds / duration
 
-    srt_filename = Path(args.sound_file).with_suffix(".srt")
     with open(srt_filename, "w", encoding="utf-8") as f:
         for i, seg in enumerate(segment_list):
             print(i + 1, file=f)
             print(seg, file=f)
             print("", file=f)
 
+    with open(txt_filename, "w", encoding="utf-8") as f:
+        for seg in segment_list:
+            s = format_timestamp(seg.start)
+            s += " --> "
+            s += format_timestamp(seg.end)
+            s += "  "
+            s += seg.text
+            print(s, file=f)
+
     print(f"Saved to {srt_filename}")
+    print(f"Saved to {txt_filename}")
     print(f"Audio duration:\t{duration:.3f} s")
     print(f"Elapsed:\t{elapsed_seconds:.3f} s")
     print(f"RTF = {elapsed_seconds:.3f}/{duration:.3f} = {rtf:.3f}")

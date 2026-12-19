@@ -1,6 +1,7 @@
 // scripts/node-addon-api/src/keyword-spotting.cc
 //
 // Copyright (c)  2024  Xiaomi Corporation
+#include <algorithm>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -19,9 +20,9 @@ static Napi::External<SherpaOnnxKeywordSpotter> CreateKeywordSpotterWrapper(
     const Napi::CallbackInfo &info) {
   Napi::Env env = info.Env();
 #if __OHOS__
-  if (info.Length() != 2) {
+  if (info.Length() != 1 && info.Length() != 2) {
     std::ostringstream os;
-    os << "Expect only 2 arguments. Given: " << info.Length();
+    os << "Expect 1 or 2 arguments. Given: " << info.Length();
 
     Napi::TypeError::New(env, os.str()).ThrowAsJavaScriptException();
 
@@ -44,6 +45,18 @@ static Napi::External<SherpaOnnxKeywordSpotter> CreateKeywordSpotterWrapper(
     return {};
   }
 
+#if __OHOS__
+  bool use_resource_manager =
+      info.Length() == 2 && !info[1].IsUndefined() && !info[1].IsNull();
+  if (use_resource_manager && !info[1].IsObject()) {
+    Napi::TypeError::New(
+        env, "You should pass a resource manager as the second argument.")
+        .ThrowAsJavaScriptException();
+
+    return {};
+  }
+#endif
+
   Napi::Object o = info[0].As<Napi::Object>();
   SherpaOnnxKeywordSpotterConfig c;
   memset(&c, 0, sizeof(c));
@@ -59,13 +72,18 @@ static Napi::External<SherpaOnnxKeywordSpotter> CreateKeywordSpotterWrapper(
   SHERPA_ONNX_ASSIGN_ATTR_INT32(keywords_buf_size, keywordsBufSize);
 
 #if __OHOS__
-  std::unique_ptr<NativeResourceManager,
-                  decltype(&OH_ResourceManager_ReleaseNativeResourceManager)>
-      mgr(OH_ResourceManager_InitNativeResourceManager(env, info[1]),
-          &OH_ResourceManager_ReleaseNativeResourceManager);
+  const SherpaOnnxKeywordSpotter *kws = nullptr;
 
-  const SherpaOnnxKeywordSpotter *kws =
-      SherpaOnnxCreateKeywordSpotterOHOS(&c, mgr.get());
+  if (use_resource_manager) {
+    std::unique_ptr<NativeResourceManager,
+                    decltype(&OH_ResourceManager_ReleaseNativeResourceManager)>
+        mgr(OH_ResourceManager_InitNativeResourceManager(env, info[1]),
+            &OH_ResourceManager_ReleaseNativeResourceManager);
+
+    kws = SherpaOnnxCreateKeywordSpotterOHOS(&c, mgr.get());
+  } else {
+    kws = SherpaOnnxCreateKeywordSpotter(&c);
+  }
 #else
   const SherpaOnnxKeywordSpotter *kws = SherpaOnnxCreateKeywordSpotter(&c);
 #endif
@@ -78,6 +96,7 @@ static Napi::External<SherpaOnnxKeywordSpotter> CreateKeywordSpotterWrapper(
   SHERPA_ONNX_DELETE_C_STR(c.model_config.paraformer.decoder);
 
   SHERPA_ONNX_DELETE_C_STR(c.model_config.zipformer2_ctc.model);
+  SHERPA_ONNX_DELETE_C_STR(c.model_config.kaldi.model_dir);
 
   SHERPA_ONNX_DELETE_C_STR(c.model_config.tokens);
   SHERPA_ONNX_DELETE_C_STR(c.model_config.provider);
@@ -86,7 +105,8 @@ static Napi::External<SherpaOnnxKeywordSpotter> CreateKeywordSpotterWrapper(
   SHERPA_ONNX_DELETE_C_STR(c.keywords_buf);
 
   if (!kws) {
-    Napi::TypeError::New(env, "Please check your config!")
+    Napi::TypeError::New(
+        env, ConfigErrorMessage(info[0], "Failed to create keyword spotter."))
         .ThrowAsJavaScriptException();
 
     return {};
@@ -136,6 +156,12 @@ static Napi::External<SherpaOnnxOnlineStream> CreateKeywordStreamWrapper(
     Napi::String js_keywords = info[1].As<Napi::String>();
     std::string keywords = js_keywords.Utf8Value();
     stream = SherpaOnnxCreateKeywordStreamWithKeywords(kws, keywords.c_str());
+  }
+
+  if (!stream) {
+    Napi::Error::New(env, "Failed to create keyword stream.")
+        .ThrowAsJavaScriptException();
+    return {};
   }
 
   return Napi::External<SherpaOnnxOnlineStream>::New(

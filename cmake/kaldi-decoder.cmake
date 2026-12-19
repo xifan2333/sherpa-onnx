@@ -1,21 +1,22 @@
+include_guard(GLOBAL)
+
 function(download_kaldi_decoder)
   include(FetchContent)
 
-  set(kaldi_decoder_URL  "https://github.com/k2-fsa/kaldi-decoder/archive/refs/tags/v0.2.11.tar.gz")
-  set(kaldi_decoder_HASH "SHA256=85ca462535592541eb5ba6d21843009cf34738f51b28b71f84882a3694b528bf")
+  set(kaldi_decoder_URL  "https://github.com/k2-fsa/kaldi-decoder/archive/refs/tags/v0.6.5.tar.gz")
+  set(kaldi_decoder_HASH "SHA256=05ff4b0350eb6e18f670d0c78903b3c5dab436e4321dffd90ef14f26ea6d7c85")
 
   set(KALDI_DECODER_BUILD_PYTHON OFF CACHE BOOL "" FORCE)
   set(KALDI_DECODER_ENABLE_TESTS OFF CACHE BOOL "" FORCE)
-  set(KALDIFST_BUILD_PYTHON OFF CACHE BOOL "" FORCE)
 
   # If you don't have access to the Internet,
   # please pre-download kaldi-decoder
   set(possible_file_locations
-    $ENV{HOME}/Downloads/kaldi-decoder-0.2.11.tar.gz
-    ${CMAKE_SOURCE_DIR}/kaldi-decoder-0.2.11.tar.gz
-    ${CMAKE_BINARY_DIR}/kaldi-decoder-0.2.11.tar.gz
-    /tmp/kaldi-decoder-0.2.11.tar.gz
-    /star-fj/fangjun/download/github/kaldi-decoder-0.2.11.tar.gz
+    $ENV{HOME}/Downloads/kaldi-decoder-0.6.5.tar.gz
+    ${CMAKE_SOURCE_DIR}/kaldi-decoder-0.6.5.tar.gz
+    ${CMAKE_BINARY_DIR}/kaldi-decoder-0.6.5.tar.gz
+    /tmp/kaldi-decoder-0.6.5.tar.gz
+    /star-fj/fangjun/download/github/kaldi-decoder-0.6.5.tar.gz
   )
 
   foreach(f IN LISTS possible_file_locations)
@@ -48,6 +49,8 @@ function(download_kaldi_decoder)
     set(BUILD_SHARED_LIBS OFF)
   endif()
 
+  list(APPEND CMAKE_MODULE_PATH ${kaldi_decoder_SOURCE_DIR}/cmake)
+
   add_subdirectory(${kaldi_decoder_SOURCE_DIR} ${kaldi_decoder_BINARY_DIR} EXCLUDE_FROM_ALL)
 
   if(_build_shared_libs_bak)
@@ -75,9 +78,6 @@ function(download_kaldi_decoder)
   if(NOT BUILD_SHARED_LIBS)
     install(TARGETS
       kaldi-decoder-core
-      kaldifst_core
-      fst
-      fstfar
     DESTINATION lib)
   endif()
 endfunction()

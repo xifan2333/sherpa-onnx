@@ -6,6 +6,12 @@ Please refer to the documentation
 https://k2-fsa.github.io/sherpa/onnx/csharp-api/index.html
 for details.
 
+- [./non-streaming-vosk-decode-files](./non-streaming-vosk-decode-files) Offline
+  Vosk ONNX recognition with audio duration, elapsed seconds, and RTF.
+- [./streaming-vosk-decode-files](./streaming-vosk-decode-files) Streaming
+  Vosk ONNX recognition in 0.2-second chunks with timing information.
+  Run `./run.sh` from either example directory to download the model and run it.
+
 - [./speech-enhancement-gtcrn](./speech-enhancement-gtcrn) It shows how to use
   the offline speech denoiser API with GTCRN models.
 - [./speech-enhancement-dpdfnet](./speech-enhancement-dpdfnet) It shows how to
@@ -17,14 +23,32 @@ for details.
   It shows how to use the online speech denoiser API with GTCRN models.
 - [./streaming-speech-enhancement-dpdfnet](./streaming-speech-enhancement-dpdfnet)
   It shows how to use the online speech denoiser API with DPDFNet models.
-- [./zipvoice-tts](./zipvoice-tts) It shows how to use ZipVoice for
-  Chinese/English zero-shot text-to-speech.
-- [./zipvoice-tts-play](./zipvoice-tts-play) It shows how to use ZipVoice for
-  Chinese/English zero-shot text-to-speech with playback.
+
+- [./speech-enhancement-voxlock](./speech-enhancement-voxlock) It shows how to
+  use the offline speech denoiser API with VoxLock for target-speaker voice
+  isolation.
+- [./speech-enhancement-voxlock-with-voice-sample](./speech-enhancement-voxlock-with-voice-sample)
+  It shows how to use the offline speech denoiser API with VoxLock and a voice
+  sample of the speaker to keep.
+- [./streaming-speech-enhancement-voxlock](./streaming-speech-enhancement-voxlock)
+  It shows how to use the online speech denoiser API with VoxLock.
+- [./streaming-speech-enhancement-voxlock-with-voice-sample](./streaming-speech-enhancement-voxlock-with-voice-sample)
+  It shows how to use the online speech denoiser API with VoxLock and a voice
+  sample of the speaker to keep.
+- [./zipvoice-tts-lexicon](./zipvoice-tts-lexicon) It shows how to use ZipVoice for
+  Chinese/English zero-shot text-to-speech with the lexicon text frontend.
+- [./zipvoice-tts-play-lexicon](./zipvoice-tts-play-lexicon) It shows how to use
+  ZipVoice for Chinese/English zero-shot text-to-speech with playback.
+
+The TTS examples come in two text-frontend flavors:
+- `*-lexicon` — a lexicon file, no external phonemizer
+- `*-phonemize` — the text is phonemized outside of sherpa-onnx with
+  [piper-phonemize](https://www.nuget.org/packages/com.github.csukuangfj.piper.phonemize)
+  (see `./offline-tts-phonemize`, `./kitten-tts-phonemize`, `./kokoro-tts-phonemize`)
 
 ```bash
-dotnet new console -n offline-tts-play
-dotnet sln ./sherpa-onnx.sln add ./offline-tts-play
+dotnet new console -n offline-tts-play-lexicon
+dotnet sln ./sherpa-onnx.sln add ./offline-tts-play-lexicon
 ```
 
 ```bash

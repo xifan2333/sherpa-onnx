@@ -3,6 +3,7 @@
 // Copyright (c)  2023-2024  Xiaomi Corporation
 
 #include "sherpa-onnx/csrc/transducer-keyword-decoder.h"
+#include "sherpa-onnx/csrc/macros.h"
 
 #include <algorithm>
 #include <cmath>
@@ -38,7 +39,7 @@ void TransducerKeywordDecoder::Decode(
         "Size mismatch! encoder_out.size(0) %d, result.size(0): %d\n",
         static_cast<int32_t>(encoder_out_shape[0]),
         static_cast<int32_t>(result->size()));
-    exit(-1);
+    SHERPA_ONNX_EXIT(-1);
   }
 
   int32_t batch_size = static_cast<int32_t>(encoder_out_shape[0]);
@@ -150,9 +151,13 @@ void TransducerKeywordDecoder::Decode(
       const ContextState *matched_state = std::get<1>(status);
 
       if (matched) {
+        // The matched tokens are the last `level` entries of ys_probs: a
+        // fail-link transition does not clear ys_probs, so the head of the
+        // vector may hold probabilities of tokens before the current match.
         float ys_prob = 0.0;
         for (int32_t i = 0; i < matched_state->level; ++i) {
-          ys_prob += best_hyp.ys_probs[i];
+          ys_prob += best_hyp.ys_probs[best_hyp.ys_probs.size() -
+                                       matched_state->level + i];
         }
         ys_prob /= matched_state->level;
         if (best_hyp.num_trailing_blanks > num_trailing_blanks_ &&

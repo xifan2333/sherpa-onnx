@@ -2,9 +2,12 @@
 /** @typedef {import('./types').SpeakerEmbeddingManagerSearchObj} SpeakerEmbeddingManagerSearchObj */
 /** @typedef {import('./types').SpeakerEmbeddingManagerVerifyObj} SpeakerEmbeddingManagerVerifyObj */
 /** @typedef {import('./types').SpeakerEmbeddingExtractorConfig} SpeakerEmbeddingExtractorConfig */
+/** @typedef {import('./types').SpeakerEmbeddingExtractorHandle} SpeakerEmbeddingExtractorHandle */
+/** @typedef {import('./types').SpeakerEmbeddingManagerHandle} SpeakerEmbeddingManagerHandle */
 /** @typedef {import('./streaming-asr').OnlineStream} OnlineStream */
 
 const addon = require('./addon.js');
+const externalBuffer = require('./external-buffer.js');
 const streaming_asr = require('./streaming-asr.js');
 
 /**
@@ -44,7 +47,8 @@ class SpeakerEmbeddingExtractor {
    */
   compute(stream, enableExternalBuffer = true) {
     return addon.speakerEmbeddingExtractorComputeEmbedding(
-        this.handle, stream.handle, enableExternalBuffer);
+        this.handle, stream.handle,
+        externalBuffer.shouldUseExternalBuffer(enableExternalBuffer));
   }
 }
 

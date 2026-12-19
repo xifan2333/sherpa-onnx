@@ -10,13 +10,11 @@
 
 #include <algorithm>
 #include <array>
-#include <cinttypes>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <limits>
 #include <numeric>
-#include <random>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -47,8 +45,15 @@ constexpr float kMinDuration = 0.1f;
 // Maximum latent length to prevent excessive memory allocation and OOM.
 constexpr int32_t kMaxLatentLen = 10000;
 
-constexpr std::array<std::string_view, 5> kSupertonicAvailableLangs = {
-    "en", "ko", "es", "pt", "fr",
+// "na" (language-agnostic — the model infers the language itself from the
+// text) is a real 32nd tag the upstream Supertonic checkpoint understands
+// (see supertone-inc/supertonic's own Rust preprocessing example); this
+// list was ported from upstream's language enumeration but dropped that
+// entry, hard-blocking a mode the model itself supports.
+constexpr std::array<std::string_view, 32> kSupertonicAvailableLangs = {
+    "en", "ko", "ja", "ar", "bg", "cs", "da", "de", "el", "es", "et",
+    "fi", "fr", "hi", "hr", "hu", "id", "it", "lt", "lv", "nl", "pl",
+    "pt", "ro", "ru", "sk", "sl", "sv", "tr", "uk", "vi", "na",
 };
 
 void GetLatentMaskFlat(const std::vector<int64_t> &wav_lengths,
@@ -63,6 +68,16 @@ void GetLatentMaskFlat(const std::vector<int64_t> &wav_lengths,
     latent_lengths.push_back((len + wav_chunk_size - 1) / wav_chunk_size);
   }
   LengthsToMask(latent_lengths, mask_flat, mask_shape);
+}
+
+std::string GetSupertonicAvailableLangsString() {
+  std::ostringstream os;
+  const char *sep = "";
+  for (auto lang : kSupertonicAvailableLangs) {
+    os << sep << lang;
+    sep = ", ";
+  }
+  return os.str();
 }
 
 SupertonicStyle ParseVoiceStyleFromBinary(const std::vector<char> &buf) {
@@ -80,8 +95,8 @@ SupertonicStyle ParseVoiceStyleFromBinary(const std::vector<char> &buf) {
   std::memcpy(dims, buf.data(), kHeaderSize);
   for (int i = 0; i < 6; ++i) {
     if (dims[i] <= 0) {
-      SHERPA_ONNX_LOGE("Invalid voice style .bin: dims[%d]=%" PRId64 " <= 0", i,
-                       dims[i]);
+      SHERPA_ONNX_LOGE("Invalid voice style .bin: dims[%d]=%d <= 0", i,
+                       static_cast<int32_t>(dims[i]));
       SHERPA_ONNX_EXIT(-1);
     }
   }
@@ -202,10 +217,11 @@ GeneratedAudio OfflineTtsSupertonicImpl::Generate(
     GeneratedAudioCallback callback) const {
   // Supported extra options in config.extra:
   //   - "speed" (float): Speech speed factor (default: 1.05)
-  //   - "num_steps" (int): Number of denoising steps (default: 5)
-  //   - "lang" (string): Language code, e.g. "en", "ko" (default: "en")
+  //   - "num_steps" (int): Number of denoising steps.
+  //   - "lang" (string): Language code (default: "en"), e.g. "en", "ko",
+  //     "ja".
   //   - sid selects speaker from voice.bin (0 .. NumSpeakers()-1).
-  //   - "max_len" (int): Max chunk length. Default: 300 (non-Korean), 120 (ko).
+  //   - "max_len" (int): Max chunk length. Default: 300, or 120 for ko/ja.
   //   - "silence_duration" (float): Silence in seconds between chunks (default:
   //   0.3)
   //   - "seed" (int): RNG seed for reproducibility. -1 = random (default).
@@ -245,15 +261,17 @@ GeneratedAudio OfflineTtsSupertonicImpl::Generate(
                              kSupertonicAvailableLangs.end(),
                              [&](std::string_view s) { return s == lang; });
   if (!lang_ok) {
-    SHERPA_ONNX_LOGE("Invalid language: %s. Available: en, ko, es, pt, fr",
-                     lang.c_str());
+    auto available_langs = GetSupertonicAvailableLangsString();
+    SHERPA_ONNX_LOGE("Invalid language: %s. Available: %s", lang.c_str(),
+                     available_langs.c_str());
     return {};
   }
 
   float silence_duration = config.GetExtraFloat("silence_duration", 0.3f);
   size_t max_len =
-      (lang == "ko") ? static_cast<size_t>(config.GetExtraInt("max_len", 120))
-                     : static_cast<size_t>(config.GetExtraInt("max_len", 300));
+      (lang == "ko" || lang == "ja")
+          ? static_cast<size_t>(config.GetExtraInt("max_len", 120))
+          : static_cast<size_t>(config.GetExtraInt("max_len", 300));
   if (max_len == 0) {
     SHERPA_ONNX_LOGE("Max length must be > 0. Given: %zu", max_len);
     return {};
@@ -290,9 +308,11 @@ GeneratedAudio OfflineTtsSupertonicImpl::Process(
   int64_t text_seq_len = static_cast<int64_t>(text_ids.size());
   int64_t text_mask_len = text_mask_shape[2];
   if (text_seq_len != text_mask_len) {
-    SHERPA_ONNX_LOGE("Text sequence length mismatch: text_ids=%" PRId64
-                     ", text_mask=%" PRId64 ". Text: \"%s\"",
-                     text_seq_len, text_mask_len, text.c_str());
+    SHERPA_ONNX_LOGE(
+        "Text sequence length mismatch: text_ids=%d"
+        ", text_mask=%d. Text: \"%s\"",
+        static_cast<int32_t>(text_seq_len), static_cast<int32_t>(text_mask_len),
+        text.c_str());
     return {};
   }
 
@@ -321,9 +341,26 @@ GeneratedAudio OfflineTtsSupertonicImpl::Process(
   }
   auto *dur_data = dp_output.GetTensorMutableData<float>();
   std::vector<float> duration(dur_data, dur_data + 1);
-  if (speed != 1.0f) {
-    for (auto &dur : duration) {
+  for (auto &dur : duration) {
+    float raw_dur = dur;
+    // Reject NaN, inf or non-positive durations from the duration predictor.
+    if (!std::isfinite(dur) || dur <= 0.0f) {
+      SHERPA_ONNX_LOGE(
+          "Invalid duration from the duration predictor: %f (speed: %f). "
+          "Text: \"%s\"",
+          raw_dur, speed, text.c_str());
+      return {};
+    }
+    if (speed != 1.0f) {
       dur /= speed;
+      // e.g., 1 / inf is 0, which must not be clamped to kMinDuration.
+      if (!std::isfinite(dur) || dur <= 0.0f) {
+        SHERPA_ONNX_LOGE(
+            "Invalid duration from the duration predictor: %f (speed: %f). "
+            "Text: \"%s\"",
+            raw_dur, speed, text.c_str());
+        return {};
+      }
       if (dur < kMinDuration) {
         dur = kMinDuration;
       }
@@ -350,26 +387,26 @@ GeneratedAudio OfflineTtsSupertonicImpl::Process(
   auto *text_emb_data = text_enc_output.GetTensorMutableData<float>();
   auto text_emb_shape = text_emb_info.GetShape();
 
-  float wav_len_max =
-      *std::max_element(duration.begin(), duration.end()) * cfg.ae.sample_rate;
+  int32_t chunk_size = cfg.ae.base_chunk_size * cfg.ttl.chunk_compress_factor;
+  const int64_t max_wav_len = static_cast<int64_t>(kMaxLatentLen) * chunk_size;
   std::vector<int64_t> wav_lengths;
   wav_lengths.reserve(bsz);
   for (float d : duration) {
-    int64_t wav_len = static_cast<int64_t>(d * cfg.ae.sample_rate);
-    if (wav_len < 1) {
-      wav_len = 1;
+    // Computed in double so that a very large duration does not overflow.
+    double wav_len = static_cast<double>(d) * cfg.ae.sample_rate;
+    if (wav_len > static_cast<double>(max_wav_len)) {
+      SHERPA_ONNX_LOGE(
+          "Duration (%f s) exceeds the maximum latent length (%d). Text: "
+          "\"%s\"",
+          d, kMaxLatentLen, text.c_str());
+      return {};
     }
-    wav_lengths.push_back(wav_len);
+    wav_lengths.push_back(std::max<int64_t>(static_cast<int64_t>(wav_len), 1));
   }
-  int32_t chunk_size = cfg.ae.base_chunk_size * cfg.ttl.chunk_compress_factor;
+  int64_t wav_len_max =
+      *std::max_element(wav_lengths.begin(), wav_lengths.end());
   int32_t latent_len =
       static_cast<int32_t>((wav_len_max + chunk_size - 1) / chunk_size);
-  if (latent_len > kMaxLatentLen) {
-    SHERPA_ONNX_LOGE(
-        "Latent length (%d) exceeds maximum (%d), capping to prevent OOM",
-        latent_len, kMaxLatentLen);
-    latent_len = kMaxLatentLen;
-  }
 
   int32_t latent_dim = cfg.ttl.latent_dim * cfg.ttl.chunk_compress_factor;
   size_t latent_total_size = static_cast<size_t>(bsz) *
@@ -396,9 +433,10 @@ GeneratedAudio OfflineTtsSupertonicImpl::Process(
                     &latent_mask_shape);
   int64_t latent_mask_len = latent_mask_shape[2];
   if (latent_mask_len != latent_len) {
-    SHERPA_ONNX_LOGE("Latent mask length mismatch: expected %d, got %" PRId64
-                     ". Text: \"%s\"",
-                     latent_len, latent_mask_len, text.c_str());
+    SHERPA_ONNX_LOGE(
+        "Latent mask length mismatch: expected %d, got %d"
+        ". Text: \"%s\"",
+        latent_len, static_cast<int32_t>(latent_mask_len), text.c_str());
     return {};
   }
   for (int32_t b = 0; b < bsz; ++b) {
@@ -538,7 +576,8 @@ GeneratedAudio OfflineTtsSupertonicImpl::ProcessChunksAndConcatenate(
   std::vector<std::vector<float>> chunk_samples;
   chunk_samples.reserve(text_chunks.size());
   int32_t num_chunks = static_cast<int32_t>(text_chunks.size());
-  for (int32_t i = 0; i < num_chunks; ++i) {
+  bool should_continue = true;
+  for (int32_t i = 0; i < num_chunks && should_continue; ++i) {
     auto chunk_result =
         Process(text_chunks[i], lang, sid, num_steps, speed, gen);
     if (chunk_result.samples.empty()) {
@@ -547,8 +586,8 @@ GeneratedAudio OfflineTtsSupertonicImpl::ProcessChunksAndConcatenate(
     if (callback) {
       float progress =
           static_cast<float>(i + 1) / static_cast<float>(num_chunks);
-      callback(chunk_result.samples.data(), chunk_result.samples.size(),
-               progress);
+      should_continue = callback(chunk_result.samples.data(),
+                                 chunk_result.samples.size(), progress);
     }
     chunk_samples.push_back(std::move(chunk_result.samples));
   }
@@ -614,7 +653,7 @@ void OfflineTtsSupertonicImpl::InitVoiceStyle(const std::vector<char> &buf) {
 
 OfflineTtsSupertonicImpl::StyleSliceView
 OfflineTtsSupertonicImpl::GetStyleSliceForSid(int64_t sid) const {
-  StyleSliceView out;
+  StyleSliceView out = {};
   int32_t s = 0;
   if (num_speakers_ != 1) {
     int64_t hi = static_cast<int64_t>(num_speakers_ - 1);

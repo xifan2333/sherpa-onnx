@@ -53,7 +53,8 @@ if [ ! -d "$build_dir/cpplint-${cpplint_version}" ]; then
   #     Extra space before ( in function call  [whitespace/parens] [4]
   #
   # the following patch disables the above error
-  sed -i "3490i\        not Search(r'__host__ __device__\\\s+\\\(', fncall) and" $cpplint_src
+  sed -i '/and not re.search(r"\\bcase\\s+\\(", fncall)/a\
+            and not re.search(r"__host__ __device__\\s+\\(", fncall)' $cpplint_src
   popd
 fi
 
@@ -74,7 +75,8 @@ function check_style() {
   if [[ $1 == mfc-example* ]]; then
     return
   fi
-  python3 $cpplint_src $1 || abort $1
+  # Silence vendored-cpplint DeprecationWarnings (sre_compile, codecs.open ...)
+  python3 -W ignore::DeprecationWarning $cpplint_src $1 || abort $1
 }
 
 function check_last_commit() {

@@ -11,6 +11,10 @@
 #include "android/asset_manager_jni.h"
 #endif
 
+#if __OHOS__
+#include "rawfile/raw_file_manager.h"
+#endif
+
 #include "sherpa-onnx/csrc/macros.h"
 #include "sherpa-onnx/csrc/offline-punctuation-impl.h"
 
@@ -28,6 +32,24 @@ bool OfflinePunctuationConfig::Validate() const {
   return true;
 }
 
+template <typename Manager>
+bool OfflinePunctuationConfig::Validate(Manager *mgr) const {
+  if (!model.Validate(mgr)) {
+    return false;
+  }
+
+  return true;
+}
+
+#if __ANDROID_API__ >= 9
+template bool OfflinePunctuationConfig::Validate(AAssetManager *mgr) const;
+#endif
+
+#if __OHOS__
+template bool OfflinePunctuationConfig::Validate(
+    NativeResourceManager *mgr) const;
+#endif
+
 std::string OfflinePunctuationConfig::ToString() const {
   std::ostringstream os;
 
@@ -40,10 +62,19 @@ std::string OfflinePunctuationConfig::ToString() const {
 OfflinePunctuation::OfflinePunctuation(const OfflinePunctuationConfig &config)
     : impl_(OfflinePunctuationImpl::Create(config)) {}
 
-#if __ANDROID_API__ >= 9
-OfflinePunctuation::OfflinePunctuation(AAssetManager *mgr,
+template <typename Manager>
+OfflinePunctuation::OfflinePunctuation(Manager *mgr,
                                        const OfflinePunctuationConfig &config)
     : impl_(OfflinePunctuationImpl::Create(mgr, config)) {}
+
+#if __ANDROID_API__ >= 9
+template OfflinePunctuation::OfflinePunctuation(
+    AAssetManager *mgr, const OfflinePunctuationConfig &config);
+#endif
+
+#if __OHOS__
+template OfflinePunctuation::OfflinePunctuation(
+    NativeResourceManager *mgr, const OfflinePunctuationConfig &config);
 #endif
 
 OfflinePunctuation::~OfflinePunctuation() = default;

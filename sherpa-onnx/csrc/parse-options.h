@@ -8,6 +8,7 @@
 #define SHERPA_ONNX_CSRC_PARSE_OPTIONS_H_
 
 #include <cstdint>
+#include <cstdio>
 #include <sstream>
 #include <string>
 #include <unordered_map>
@@ -29,7 +30,9 @@ class ParseOptions {
     // This is just a convenient place to set the stderr to line
     // buffering mode, since it's called at program start.
     // This helps ensure different programs' output is not mixed up.
-    setlinebuf(stderr);
+    // setvbuf() is standard C; setlinebuf() is a BSD extension that some
+    // C libraries (QNX, for example) do not provide.
+    setvbuf(stderr, nullptr, _IOLBF, 0);
 #endif
     RegisterStandard("config", &config_,
                      "Configuration file to read (this "
@@ -187,14 +190,14 @@ class ParseOptions {
   struct DocInfo {
     DocInfo() = default;
     DocInfo(const std::string &name, const std::string &usemsg)
-        : name_(name), use_msg_(usemsg), is_standard_(false) {}
+        : name_(name), use_msg_(usemsg) {}
     DocInfo(const std::string &name, const std::string &usemsg,
             bool is_standard)
         : name_(name), use_msg_(usemsg), is_standard_(is_standard) {}
 
     std::string name_;
     std::string use_msg_;
-    bool is_standard_;
+    bool is_standard_ = false;
   };
   using DocMapType = std::unordered_map<std::string, DocInfo>;
   DocMapType doc_map_;  ///< map for the documentation

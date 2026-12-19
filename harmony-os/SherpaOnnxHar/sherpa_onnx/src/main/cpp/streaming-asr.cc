@@ -1,13 +1,16 @@
 // scripts/node-addon-api/src/streaming-asr.cc
 //
 // Copyright (c)  2024  Xiaomi Corporation
+#include <algorithm>
 #include <memory>
 #include <sstream>
 #include <string>
+#include <vector>
 
 #include "macros.h"  // NOLINT
 #include "napi.h"    // NOLINT
 #include "sherpa-onnx/c-api/c-api.h"
+#include "typed-array.h"  // NOLINT
 /*
 {
   'featConfig': {
@@ -124,6 +127,21 @@ static SherpaOnnxOnlineParaformerModelConfig GetOnlineParaformerModelConfig(
   return c;
 }
 
+// Also used in ./non-streaming-asr.cc
+SherpaOnnxKaldiModelConfig GetKaldiModelConfig(Napi::Object obj) {
+  SherpaOnnxKaldiModelConfig c;
+  memset(&c, 0, sizeof(c));
+
+  if (!obj.Has("kaldi") || !obj.Get("kaldi").IsObject()) {
+    return c;
+  }
+
+  Napi::Object o = obj.Get("kaldi").As<Napi::Object>();
+  SHERPA_ONNX_ASSIGN_ATTR_STR(model_dir, modelDir);
+
+  return c;
+}
+
 SherpaOnnxOnlineModelConfig GetOnlineModelConfig(Napi::Object obj) {
   SherpaOnnxOnlineModelConfig c;
   memset(&c, 0, sizeof(c));
@@ -137,27 +155,22 @@ SherpaOnnxOnlineModelConfig GetOnlineModelConfig(Napi::Object obj) {
   c.transducer = GetOnlineTransducerModelConfig(o);
   c.paraformer = GetOnlineParaformerModelConfig(o);
   c.zipformer2_ctc = GetOnlineZipformer2CtcModelConfig(o);
-  c.nemo_ctc = GetOnlineNemoCtcModelConfig(o);
-  c.t_one_ctc = GetOnlineToneCtcModelConfig(o);
 
   SHERPA_ONNX_ASSIGN_ATTR_STR(tokens, tokens);
   SHERPA_ONNX_ASSIGN_ATTR_INT32(num_threads, numThreads);
   SHERPA_ONNX_ASSIGN_ATTR_STR(provider, provider);
 
-  if (o.Has("debug") &&
-      (o.Get("debug").IsNumber() || o.Get("debug").IsBoolean())) {
-    if (o.Get("debug").IsBoolean()) {
-      c.debug = o.Get("debug").As<Napi::Boolean>().Value();
-    } else {
-      c.debug = o.Get("debug").As<Napi::Number>().Int32Value();
-    }
-  }
+  SHERPA_ONNX_ASSIGN_ATTR_BOOL(debug, debug);
 
   SHERPA_ONNX_ASSIGN_ATTR_STR(model_type, modelType);
   SHERPA_ONNX_ASSIGN_ATTR_STR(modeling_unit, modelingUnit);
   SHERPA_ONNX_ASSIGN_ATTR_STR(bpe_vocab, bpeVocab);
   SHERPA_ONNX_ASSIGN_ATTR_STR(tokens_buf, tokensBuf);
   SHERPA_ONNX_ASSIGN_ATTR_INT32(tokens_buf_size, tokensBufSize);
+
+  c.nemo_ctc = GetOnlineNemoCtcModelConfig(o);
+  c.t_one_ctc = GetOnlineToneCtcModelConfig(o);
+  c.kaldi = GetKaldiModelConfig(o);
 
   return c;
 }
@@ -201,9 +214,9 @@ static Napi::External<SherpaOnnxOnlineRecognizer> CreateOnlineRecognizerWrapper(
     const Napi::CallbackInfo &info) {
   Napi::Env env = info.Env();
 #if __OHOS__
-  if (info.Length() != 2) {
+  if (info.Length() != 1 && info.Length() != 2) {
     std::ostringstream os;
-    os << "Expect only 2 arguments. Given: " << info.Length();
+    os << "Expect 1 or 2 arguments. Given: " << info.Length();
 
     Napi::TypeError::New(env, os.str()).ThrowAsJavaScriptException();
 
@@ -226,6 +239,18 @@ static Napi::External<SherpaOnnxOnlineRecognizer> CreateOnlineRecognizerWrapper(
 
     return {};
   }
+
+#if __OHOS__
+  bool use_resource_manager =
+      info.Length() == 2 && !info[1].IsUndefined() && !info[1].IsNull();
+  if (use_resource_manager && !info[1].IsObject()) {
+    Napi::TypeError::New(
+        env, "You should pass a resource manager as the second argument.")
+        .ThrowAsJavaScriptException();
+
+    return {};
+  }
+#endif
 
   Napi::Object o = info[0].As<Napi::Object>();
   SherpaOnnxOnlineRecognizerConfig c;
@@ -265,13 +290,18 @@ static Napi::External<SherpaOnnxOnlineRecognizer> CreateOnlineRecognizerWrapper(
   c.ctc_fst_decoder_config = GetCtcFstDecoderConfig(o);
 
 #if __OHOS__
-  std::unique_ptr<NativeResourceManager,
-                  decltype(&OH_ResourceManager_ReleaseNativeResourceManager)>
-      mgr(OH_ResourceManager_InitNativeResourceManager(env, info[1]),
-          &OH_ResourceManager_ReleaseNativeResourceManager);
+  const SherpaOnnxOnlineRecognizer *recognizer = nullptr;
 
-  const SherpaOnnxOnlineRecognizer *recognizer =
-      SherpaOnnxCreateOnlineRecognizerOHOS(&c, mgr.get());
+  if (use_resource_manager) {
+    std::unique_ptr<NativeResourceManager,
+                    decltype(&OH_ResourceManager_ReleaseNativeResourceManager)>
+        mgr(OH_ResourceManager_InitNativeResourceManager(env, info[1]),
+            &OH_ResourceManager_ReleaseNativeResourceManager);
+
+    recognizer = SherpaOnnxCreateOnlineRecognizerOHOS(&c, mgr.get());
+  } else {
+    recognizer = SherpaOnnxCreateOnlineRecognizer(&c);
+  }
 #else
   const SherpaOnnxOnlineRecognizer *recognizer =
       SherpaOnnxCreateOnlineRecognizer(&c);
@@ -292,6 +322,7 @@ static Napi::External<SherpaOnnxOnlineRecognizer> CreateOnlineRecognizerWrapper(
   SHERPA_ONNX_DELETE_C_STR(c.model_config.modeling_unit);
   SHERPA_ONNX_DELETE_C_STR(c.model_config.bpe_vocab);
   SHERPA_ONNX_DELETE_C_STR(c.model_config.tokens_buf);
+  SHERPA_ONNX_DELETE_C_STR(c.model_config.kaldi.model_dir);
   SHERPA_ONNX_DELETE_C_STR(c.decoding_method);
   SHERPA_ONNX_DELETE_C_STR(c.hotwords_file);
   SHERPA_ONNX_DELETE_C_STR(c.rule_fsts);
@@ -303,7 +334,8 @@ static Napi::External<SherpaOnnxOnlineRecognizer> CreateOnlineRecognizerWrapper(
   SHERPA_ONNX_DELETE_C_STR(c.hr.rule_fsts);
 
   if (!recognizer) {
-    Napi::TypeError::New(env, "Please check your config!")
+    Napi::TypeError::New(
+        env, ConfigErrorMessage(info[0], "Failed to create online recognizer."))
         .ThrowAsJavaScriptException();
 
     return {};
@@ -342,6 +374,12 @@ static Napi::External<SherpaOnnxOnlineStream> CreateOnlineStreamWrapper(
 
   const SherpaOnnxOnlineStream *stream =
       SherpaOnnxCreateOnlineStream(recognizer);
+
+  if (!stream) {
+    Napi::Error::New(env, "Failed to create online ASR stream.")
+        .ThrowAsJavaScriptException();
+    return {};
+  }
 
   return Napi::External<SherpaOnnxOnlineStream>::New(
       env, const_cast<SherpaOnnxOnlineStream *>(stream),
@@ -413,13 +451,118 @@ static void AcceptWaveformWrapper(const Napi::CallbackInfo &info) {
   Napi::Float32Array samples = obj.Get("samples").As<Napi::Float32Array>();
   int32_t sample_rate = obj.Get("sampleRate").As<Napi::Number>().Int32Value();
 
-#if __OHOS__
   SherpaOnnxOnlineStreamAcceptWaveform(stream, sample_rate, samples.Data(),
-                                       samples.ElementLength() / sizeof(float));
-#else
-  SherpaOnnxOnlineStreamAcceptWaveform(stream, sample_rate, samples.Data(),
-                                       samples.ElementLength());
-#endif
+                                       GetFloat32ArrayElementLength(samples));
+}
+
+static void OnlineStreamSetOptionWrapper(const Napi::CallbackInfo &info) {
+  Napi::Env env = info.Env();
+
+  if (info.Length() != 3) {
+    std::ostringstream os;
+    os << "Expect 3 arguments. Given: " << info.Length();
+
+    Napi::TypeError::New(env, os.str()).ThrowAsJavaScriptException();
+
+    return;
+  }
+
+  if (!info[0].IsExternal()) {
+    Napi::TypeError::New(env, "Argument 0 should be an online stream pointer.")
+        .ThrowAsJavaScriptException();
+
+    return;
+  }
+
+  if (!info[1].IsString() || !info[2].IsString()) {
+    Napi::TypeError::New(env, "Arguments 1 and 2 should be strings.")
+        .ThrowAsJavaScriptException();
+
+    return;
+  }
+
+  const SherpaOnnxOnlineStream *stream =
+      info[0].As<Napi::External<SherpaOnnxOnlineStream>>().Data();
+
+  std::string key = info[1].As<Napi::String>().Utf8Value();
+  std::string value = info[2].As<Napi::String>().Utf8Value();
+  SherpaOnnxOnlineStreamSetOption(stream, key.c_str(), value.c_str());
+}
+
+static Napi::String OnlineStreamGetOptionWrapper(
+    const Napi::CallbackInfo &info) {
+  Napi::Env env = info.Env();
+
+  if (info.Length() != 2) {
+    std::ostringstream os;
+    os << "Expect only 2 arguments. Given: " << info.Length();
+
+    Napi::TypeError::New(env, os.str()).ThrowAsJavaScriptException();
+
+    return {};
+  }
+
+  if (!info[0].IsExternal()) {
+    Napi::TypeError::New(env, "Argument 0 should be an online stream pointer.")
+        .ThrowAsJavaScriptException();
+
+    return {};
+  }
+
+  if (!info[1].IsString()) {
+    Napi::TypeError::New(env, "Argument 1 should be a string.")
+        .ThrowAsJavaScriptException();
+
+    return {};
+  }
+
+  const SherpaOnnxOnlineStream *stream =
+      info[0].As<Napi::External<SherpaOnnxOnlineStream>>().Data();
+
+  std::string key = info[1].As<Napi::String>().Utf8Value();
+
+  // The returned pointer is owned by the stream and is an empty string if the
+  // option has not been set, so copy it into a JS string right away.
+  const char *value = SherpaOnnxOnlineStreamGetOption(stream, key.c_str());
+
+  return Napi::String::New(env, value ? value : "");
+}
+
+static Napi::Boolean OnlineStreamHasOptionWrapper(
+    const Napi::CallbackInfo &info) {
+  Napi::Env env = info.Env();
+
+  if (info.Length() != 2) {
+    std::ostringstream os;
+    os << "Expect only 2 arguments. Given: " << info.Length();
+
+    Napi::TypeError::New(env, os.str()).ThrowAsJavaScriptException();
+
+    return {};
+  }
+
+  if (!info[0].IsExternal()) {
+    Napi::TypeError::New(env, "Argument 0 should be an online stream pointer.")
+        .ThrowAsJavaScriptException();
+
+    return {};
+  }
+
+  if (!info[1].IsString()) {
+    Napi::TypeError::New(env, "Argument 1 should be a string.")
+        .ThrowAsJavaScriptException();
+
+    return {};
+  }
+
+  const SherpaOnnxOnlineStream *stream =
+      info[0].As<Napi::External<SherpaOnnxOnlineStream>>().Data();
+
+  std::string key = info[1].As<Napi::String>().Utf8Value();
+
+  int32_t has_option = SherpaOnnxOnlineStreamHasOption(stream, key.c_str());
+
+  return Napi::Boolean::New(env, has_option);
 }
 
 static Napi::Boolean IsOnlineStreamReadyWrapper(
@@ -493,6 +636,64 @@ static void DecodeOnlineStreamWrapper(const Napi::CallbackInfo &info) {
       info[1].As<Napi::External<SherpaOnnxOnlineStream>>().Data();
 
   SherpaOnnxDecodeOnlineStream(recognizer, stream);
+}
+
+static void DecodeMultipleOnlineStreamsWrapper(
+    const Napi::CallbackInfo &info) {
+  Napi::Env env = info.Env();
+  if (info.Length() != 2) {
+    std::ostringstream os;
+    os << "Expect only 2 arguments. Given: " << info.Length();
+
+    Napi::TypeError::New(env, os.str()).ThrowAsJavaScriptException();
+
+    return;
+  }
+
+  if (!info[0].IsExternal()) {
+    Napi::TypeError::New(env,
+                         "Argument 0 should be an online recognizer pointer.")
+        .ThrowAsJavaScriptException();
+
+    return;
+  }
+
+  if (!info[1].IsArray()) {
+    Napi::TypeError::New(
+        env, "Argument 1 should be an array of online stream pointers.")
+        .ThrowAsJavaScriptException();
+
+    return;
+  }
+
+  const SherpaOnnxOnlineRecognizer *recognizer =
+      info[0].As<Napi::External<SherpaOnnxOnlineRecognizer>>().Data();
+
+  Napi::Array arr = info[1].As<Napi::Array>();
+
+  std::vector<const SherpaOnnxOnlineStream *> streams;
+  streams.reserve(arr.Length());
+
+  for (uint32_t i = 0; i != arr.Length(); ++i) {
+    Napi::Value v = arr.Get(i);
+    if (!v.IsExternal()) {
+      std::ostringstream os;
+      os << "Element " << i << " should be an online stream pointer.";
+
+      Napi::TypeError::New(env, os.str()).ThrowAsJavaScriptException();
+
+      return;
+    }
+
+    streams.push_back(v.As<Napi::External<SherpaOnnxOnlineStream>>().Data());
+  }
+
+  if (streams.empty()) {
+    return;
+  }
+
+  SherpaOnnxDecodeMultipleOnlineStreams(recognizer, streams.data(),
+                                        static_cast<int32_t>(streams.size()));
 }
 
 static Napi::String GetOnlineStreamResultAsJsonWrapper(
@@ -715,11 +916,23 @@ void InitStreamingAsr(Napi::Env env, Napi::Object exports) {
   exports.Set(Napi::String::New(env, "acceptWaveformOnline"),
               Napi::Function::New(env, AcceptWaveformWrapper));
 
+  exports.Set(Napi::String::New(env, "onlineStreamSetOption"),
+              Napi::Function::New(env, OnlineStreamSetOptionWrapper));
+
+  exports.Set(Napi::String::New(env, "onlineStreamGetOption"),
+              Napi::Function::New(env, OnlineStreamGetOptionWrapper));
+
+  exports.Set(Napi::String::New(env, "onlineStreamHasOption"),
+              Napi::Function::New(env, OnlineStreamHasOptionWrapper));
+
   exports.Set(Napi::String::New(env, "isOnlineStreamReady"),
               Napi::Function::New(env, IsOnlineStreamReadyWrapper));
 
   exports.Set(Napi::String::New(env, "decodeOnlineStream"),
               Napi::Function::New(env, DecodeOnlineStreamWrapper));
+
+  exports.Set(Napi::String::New(env, "decodeMultipleOnlineStreams"),
+              Napi::Function::New(env, DecodeMultipleOnlineStreamsWrapper));
 
   exports.Set(Napi::String::New(env, "getOnlineStreamResultAsJson"),
               Napi::Function::New(env, GetOnlineStreamResultAsJsonWrapper));

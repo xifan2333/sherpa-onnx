@@ -2,6 +2,7 @@
 //
 // Copyright (c)  2022-2023  Xiaomi Corporation
 
+#include <string>
 #include <vector>
 
 #include "asio.hpp"  // NOLINT
@@ -48,6 +49,9 @@ int32_t main(int32_t argc, char *argv[]) {
 
   sherpa_onnx::OfflineWebsocketServerConfig config;
 
+  // the server will listen on this address
+  std::string host = "0.0.0.0";
+
   // the server will listen on this port
   int32_t port = 6006;
 
@@ -61,8 +65,12 @@ int32_t main(int32_t argc, char *argv[]) {
               "Thread pool size for network connections.");
 
   po.Register("num-work-threads", &num_work_threads,
-              "Thread pool size for for neural network "
+              "Thread pool size for neural network "
               "computation and decoding.");
+
+  po.Register("host", &host,
+              "The address on which the server will listen, e.g., 0.0.0.0 "
+              "for every IPv4 interface or 127.0.0.1 for this machine only.");
 
   po.Register("port", &port, "The port on which the server will listen.");
 
@@ -71,7 +79,7 @@ int32_t main(int32_t argc, char *argv[]) {
 
   if (argc == 1) {
     po.PrintUsage();
-    exit(EXIT_FAILURE);
+    SHERPA_ONNX_EXIT(EXIT_FAILURE);
   }
 
   po.Read(argc, argv);
@@ -79,7 +87,7 @@ int32_t main(int32_t argc, char *argv[]) {
   if (po.NumArgs() != 0) {
     SHERPA_ONNX_LOGE("Unrecognized positional arguments!");
     po.PrintUsage();
-    exit(EXIT_FAILURE);
+    SHERPA_ONNX_EXIT(EXIT_FAILURE);
   }
 
   config.Validate();
@@ -88,10 +96,10 @@ int32_t main(int32_t argc, char *argv[]) {
   asio::io_context io_work;  // for neural network and decoding
 
   sherpa_onnx::OfflineWebsocketServer server(io_conn, io_work, config);
-  server.Run(port);
+  server.Run(port, host);
 
   SHERPA_ONNX_LOGE("Started!");
-  SHERPA_ONNX_LOGE("Listening on: %d", port);
+  SHERPA_ONNX_LOGE("Listening on: %s:%d", host.c_str(), port);
   SHERPA_ONNX_LOGE("Number of work threads: %d", num_work_threads);
 
   // give some work to do for the io_work pool

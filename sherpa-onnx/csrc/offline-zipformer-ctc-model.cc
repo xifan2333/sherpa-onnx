@@ -34,8 +34,9 @@ class OfflineZipformerCtcModel::Impl {
         env_(ORT_LOGGING_LEVEL_ERROR),
         sess_opts_(GetSessionOptions(config)),
         allocator_{} {
-    auto buf = ReadFile(config_.zipformer_ctc.model);
-    Init(buf.data(), buf.size());
+    sess_ = std::make_unique<Ort::Session>(
+        env_, SHERPA_ONNX_TO_ORT_PATH(config_.zipformer_ctc.model), sess_opts_);
+    Init(nullptr, 0);
   }
 
   template <typename Manager>
@@ -58,14 +59,21 @@ class OfflineZipformerCtcModel::Impl {
   }
 
   int32_t VocabSize() const { return vocab_size_; }
-  int32_t SubsamplingFactor() const { return 4; }
+  int32_t SubsamplingFactor() const { return subsampling_factor_; }
 
   OrtAllocator *Allocator() { return allocator_; }
 
  private:
   void Init(void *model_data, size_t model_data_length) {
-    sess_ = std::make_unique<Ort::Session>(env_, model_data, model_data_length,
-                                           sess_opts_);
+    if (model_data) {
+      sess_ = std::make_unique<Ort::Session>(
+          env_, model_data, model_data_length, sess_opts_);
+    } else if (!sess_) {
+      SHERPA_ONNX_LOGE(
+          "Please pass model data or initialize the session outside of "
+          "this function");
+      SHERPA_ONNX_EXIT(-1);
+    }
 
     GetInputNames(sess_.get(), &input_names_, &input_names_ptr_);
 
@@ -86,6 +94,16 @@ class OfflineZipformerCtcModel::Impl {
     // get vocab size from the output[0].shape, which is (N, T, vocab_size)
     vocab_size_ =
         sess_->GetOutputTypeInfo(0).GetTensorTypeAndShapeInfo().GetShape()[2];
+
+    // A model without this key is assumed to have a subsampling factor of 4,
+    // as before. A model with a different factor declares it here so that
+    // token timestamps are right.
+    Ort::AllocatorWithDefaultOptions allocator;  // used in the macro below
+    SHERPA_ONNX_READ_META_DATA_WITH_DEFAULT(subsampling_factor_,
+                                            "subsampling_factor", 4);
+    if (subsampling_factor_ == 0) {
+      subsampling_factor_ = 4;
+    }
   }
 
  private:
@@ -103,6 +121,7 @@ class OfflineZipformerCtcModel::Impl {
   std::vector<const char *> output_names_ptr_;
 
   int32_t vocab_size_ = 0;
+  int32_t subsampling_factor_ = 4;
 };
 
 OfflineZipformerCtcModel::OfflineZipformerCtcModel(

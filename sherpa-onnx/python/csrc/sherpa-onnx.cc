@@ -10,9 +10,12 @@
 #include "sherpa-onnx/python/csrc/display.h"
 #include "sherpa-onnx/python/csrc/endpoint.h"
 #include "sherpa-onnx/python/csrc/features.h"
+#include "sherpa-onnx/python/csrc/forced-aligner.h"
 #include "sherpa-onnx/python/csrc/homophone-replacer.h"
+#include "sherpa-onnx/python/csrc/kaldi-model-config.h"
 #include "sherpa-onnx/python/csrc/keyword-spotter.h"
 #include "sherpa-onnx/python/csrc/offline-ctc-fst-decoder-config.h"
+#include "sherpa-onnx/python/csrc/offline-diacritization.h"
 #include "sherpa-onnx/python/csrc/offline-lm-config.h"
 #include "sherpa-onnx/python/csrc/offline-model-config.h"
 #include "sherpa-onnx/python/csrc/offline-punctuation.h"
@@ -54,12 +57,14 @@ PYBIND11_MODULE(_sherpa_onnx, m) {
 
   PybindWaveWriter(&m);
   PybindAudioTagging(&m);
+  PybindOfflineDiacritization(&m);
   PybindOfflinePunctuation(&m);
   PybindOnlinePunctuation(&m);
   PybindHomophoneReplacer(&m);
 
   PybindFeatures(&m);
   PybindOnlineCtcFstDecoderConfig(&m);
+  PybindKaldiModelConfig(&m);
   PybindOnlineModelConfig(&m);
   PybindOnlineLMConfig(&m);
   PybindOnlineStream(&m);
@@ -73,6 +78,7 @@ PYBIND11_MODULE(_sherpa_onnx, m) {
   PybindOfflineModelConfig(&m);
   PybindOfflineCtcFstDecoderConfig(&m);
   PybindOfflineRecognizer(&m);
+  PybindForcedAligner(&m);
 
   PybindVadModelConfig(&m);
   PybindVadModel(&m);

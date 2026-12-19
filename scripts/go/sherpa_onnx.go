@@ -9,7 +9,7 @@ It does not need to access the network during recognition and everything
 runs locally.
 
 It supports a variety of platforms, such as Linux (x86_64, aarch64, arm),
-Windows (x86_64, x86), macOS (x86_64, arm64), etc.
+Windows (x86_64, x86, arm64), macOS (x86_64, arm64), etc.
 
 Usage examples:
 
@@ -86,6 +86,11 @@ type OnlineToneCtcModelConfig struct {
 	Model string // Path to the onnx model
 }
 
+// Configuration for an exported Kaldi nnet3 model, such as Vosk ONNX.
+type KaldiModelConfig struct {
+	ModelDir string // Directory containing the exported Kaldi model files
+}
+
 // Configuration for online/streaming models
 //
 // Please refer to
@@ -107,6 +112,7 @@ type OnlineModelConfig struct {
 	BpeVocab      string // Optional.
 	TokensBuf     string // Optional.
 	TokensBufSize int    // Optional.
+	Kaldi         KaldiModelConfig
 }
 
 // Configuration for the feature extractor
@@ -120,6 +126,11 @@ type FeatureConfig struct {
 }
 
 type OnlineCtcFstDecoderConfig struct {
+	Graph     string
+	MaxActive int
+}
+
+type OfflineCtcFstDecoderConfig struct {
 	Graph     string
 	MaxActive int
 }
@@ -164,7 +175,10 @@ type OnlineRecognizerConfig struct {
 
 // It contains the recognition result for a online stream.
 type OnlineRecognizerResult struct {
-	Text string
+	Text       string
+	Tokens     []string
+	Timestamps []float32
+	Json       string
 }
 
 // The online recognizer class. It wraps a pointer from C.
@@ -221,6 +235,9 @@ func NewOnlineRecognizer(config *OnlineRecognizerConfig) *OnlineRecognizer {
 	defer C.free(unsafe.Pointer(c.model_config.tokens_buf))
 
 	c.model_config.tokens_buf_size = C.int(config.ModelConfig.TokensBufSize)
+
+	c.model_config.kaldi.model_dir = C.CString(config.ModelConfig.Kaldi.ModelDir)
+	defer C.free(unsafe.Pointer(c.model_config.kaldi.model_dir))
 
 	c.model_config.num_threads = C.int(config.ModelConfig.NumThreads)
 
@@ -305,6 +322,9 @@ func NewOnlineStream(recognizer *OnlineRecognizer) *OnlineStream {
 //
 // samples contains audio samples. Each sample is in the range [-1, 1]
 func (s *OnlineStream) AcceptWaveform(sampleRate int, samples []float32) {
+	if len(samples) == 0 {
+		return
+	}
 	C.SherpaOnnxOnlineStreamAcceptWaveform(s.impl, C.int(sampleRate), (*C.float)(&samples[0]), C.int(len(samples)))
 }
 
@@ -315,6 +335,33 @@ func (s *OnlineStream) AcceptWaveform(sampleRate int, samples []float32) {
 // buffered inside for feature extraction.
 func (s *OnlineStream) InputFinished() {
 	C.SherpaOnnxOnlineStreamInputFinished(s.impl)
+}
+
+// Set a key-value option on the online stream.
+// This provides a generic mechanism for passing per-stream runtime parameters
+// to the recognizer (e.g., "is_final" for streaming Paraformer).
+func (s *OnlineStream) SetOption(key string, value string) {
+	cKey := C.CString(key)
+	defer C.free(unsafe.Pointer(cKey))
+	cValue := C.CString(value)
+	defer C.free(unsafe.Pointer(cValue))
+	C.SherpaOnnxOnlineStreamSetOption(s.impl, cKey, cValue)
+}
+
+// Get a key-value option from the online stream.
+// Returns an empty string if the option is not set.
+func (s *OnlineStream) GetOption(key string) string {
+	cKey := C.CString(key)
+	defer C.free(unsafe.Pointer(cKey))
+	return C.GoString(C.SherpaOnnxOnlineStreamGetOption(s.impl, cKey))
+}
+
+// Check whether the given option exists in the online stream.
+// Return true if the option exists. Return false otherwise.
+func (s *OnlineStream) HasOption(key string) bool {
+	cKey := C.CString(key)
+	defer C.free(unsafe.Pointer(cKey))
+	return C.SherpaOnnxOnlineStreamHasOption(s.impl, cKey) == 1
 }
 
 // Check whether the stream has enough feature frames for decoding.
@@ -377,8 +424,24 @@ func (recognizer *OnlineRecognizer) DecodeStreams(s []*OnlineStream) {
 func (recognizer *OnlineRecognizer) GetResult(s *OnlineStream) *OnlineRecognizerResult {
 	p := C.SherpaOnnxGetOnlineStreamResult(recognizer.impl, s.impl)
 	defer C.SherpaOnnxDestroyOnlineRecognizerResult(p)
+	n := int(p.count)
 	result := &OnlineRecognizerResult{}
 	result.Text = C.GoString(p.text)
+	result.Json = C.GoString(p.json)
+	if n > 0 {
+		result.Tokens = make([]string, n)
+		tokens := unsafe.Slice(p.tokens_arr, n)
+		for i := 0; i < n; i++ {
+			result.Tokens[i] = C.GoString(tokens[i])
+		}
+	}
+	if p.timestamps != nil && n > 0 {
+		result.Timestamps = make([]float32, n)
+		timestamps := unsafe.Slice(p.timestamps, n)
+		for i := 0; i < n; i++ {
+			result.Timestamps[i] = float32(timestamps[i])
+		}
+	}
 
 	return result
 }
@@ -454,6 +517,18 @@ type OfflineCanaryModelConfig struct {
 	UsePnc  int
 }
 
+type OfflineCohereTranscribeModelConfig struct {
+	Encoder                     string
+	Decoder                     string
+	Language                    string
+	UsePunct                    int
+	UseInverseTextNormalization int
+}
+
+type OfflineW2vBertCtcModelConfig struct {
+	Model string // Path to the model, e.g., model.onnx or model.int8.onnx
+}
+
 type OfflineFireRedAsrModelConfig struct {
 	Encoder string
 	Decoder string
@@ -488,6 +563,19 @@ type OfflineMoonshineModelConfig struct {
 	MergedDecoder   string
 }
 
+type OfflineQwen3ASRModelConfig struct {
+	ConvFrontend string
+	Encoder      string
+	Decoder      string
+	Tokenizer    string
+	MaxTotalLen  int
+	MaxNewTokens int
+	Temperature  float32
+	TopP         float32
+	Seed         int
+	Hotwords     string
+}
+
 type OfflineTdnnModelConfig struct {
 	Model string
 }
@@ -505,23 +593,26 @@ type OfflineLMConfig struct {
 }
 
 type OfflineModelConfig struct {
-	Transducer    OfflineTransducerModelConfig
-	Paraformer    OfflineParaformerModelConfig
-	NemoCTC       OfflineNemoEncDecCtcModelConfig
-	Whisper       OfflineWhisperModelConfig
-	Tdnn          OfflineTdnnModelConfig
-	SenseVoice    OfflineSenseVoiceModelConfig
-	Moonshine     OfflineMoonshineModelConfig
-	FireRedAsr    OfflineFireRedAsrModelConfig
-	FunAsrNano    OfflineFunASRNanoModelConfig
-	Dolphin       OfflineDolphinModelConfig
-	ZipformerCtc  OfflineZipformerCtcModelConfig
-	Canary        OfflineCanaryModelConfig
-	WenetCtc      OfflineWenetCtcModelConfig
-	Omnilingual   OfflineOmnilingualAsrCtcModelConfig
-	MedAsr        OfflineMedAsrCtcModelConfig
-	FireRedAsrCtc OfflineFireRedAsrCtcModelConfig
-	Tokens        string // Path to tokens.txt
+	Transducer       OfflineTransducerModelConfig
+	Paraformer       OfflineParaformerModelConfig
+	NemoCTC          OfflineNemoEncDecCtcModelConfig
+	Whisper          OfflineWhisperModelConfig
+	Tdnn             OfflineTdnnModelConfig
+	SenseVoice       OfflineSenseVoiceModelConfig
+	Moonshine        OfflineMoonshineModelConfig
+	FireRedAsr       OfflineFireRedAsrModelConfig
+	FunAsrNano       OfflineFunASRNanoModelConfig
+	Dolphin          OfflineDolphinModelConfig
+	ZipformerCtc     OfflineZipformerCtcModelConfig
+	Canary           OfflineCanaryModelConfig
+	WenetCtc         OfflineWenetCtcModelConfig
+	Omnilingual      OfflineOmnilingualAsrCtcModelConfig
+	MedAsr           OfflineMedAsrCtcModelConfig
+	FireRedAsrCtc    OfflineFireRedAsrCtcModelConfig
+	Qwen3ASR         OfflineQwen3ASRModelConfig
+	CohereTranscribe OfflineCohereTranscribeModelConfig
+	W2vBertCtc       OfflineW2vBertCtcModelConfig
+	Tokens           string // Path to tokens.txt
 
 	// Number of threads to use for neural network computation
 	NumThreads int
@@ -538,6 +629,7 @@ type OfflineModelConfig struct {
 	ModelingUnit  string // Optional. cjkchar, bpe, cjkchar+bpe
 	BpeVocab      string // Optional.
 	TeleSpeechCtc string // Optional.
+	Kaldi         KaldiModelConfig
 }
 
 // Configuration for the offline/non-streaming recognizer.
@@ -550,13 +642,14 @@ type OfflineRecognizerConfig struct {
 	DecodingMethod string
 
 	// Used only when DecodingMethod is modified_beam_search.
-	MaxActivePaths int
-	HotwordsFile   string
-	HotwordsScore  float32
-	BlankPenalty   float32
-	RuleFsts       string
-	RuleFars       string
-	Hr             HomophoneReplacerConfig
+	MaxActivePaths      int
+	HotwordsFile        string
+	HotwordsScore       float32
+	BlankPenalty        float32
+	RuleFsts            string
+	RuleFars            string
+	Hr                  HomophoneReplacerConfig
+	CtcFstDecoderConfig OfflineCtcFstDecoderConfig
 }
 
 // It wraps a pointer from C
@@ -575,6 +668,7 @@ type OfflineRecognizerResult struct {
 	Tokens     []string
 	Timestamps []float32
 	Durations  []float32
+	YsLogProbs []float32
 	Lang       string
 	Emotion    string
 	Event      string
@@ -639,11 +733,30 @@ func newCOfflineRecognizerConfig(config *OfflineRecognizerConfig) *C.struct_Sher
 	c.model_config.canary.tgt_lang = C.CString(config.ModelConfig.Canary.TgtLang)
 	c.model_config.canary.use_pnc = C.int(config.ModelConfig.Canary.UsePnc)
 
+	c.model_config.cohere_transcribe.encoder = C.CString(config.ModelConfig.CohereTranscribe.Encoder)
+	c.model_config.cohere_transcribe.decoder = C.CString(config.ModelConfig.CohereTranscribe.Decoder)
+	c.model_config.cohere_transcribe.language = C.CString(config.ModelConfig.CohereTranscribe.Language)
+	c.model_config.cohere_transcribe.use_punct = C.int(config.ModelConfig.CohereTranscribe.UsePunct)
+	c.model_config.cohere_transcribe.use_itn = C.int(config.ModelConfig.CohereTranscribe.UseInverseTextNormalization)
+
 	c.model_config.wenet_ctc.model = C.CString(config.ModelConfig.WenetCtc.Model)
 
 	c.model_config.omnilingual.model = C.CString(config.ModelConfig.Omnilingual.Model)
 	c.model_config.medasr.model = C.CString(config.ModelConfig.MedAsr.Model)
 	c.model_config.fire_red_asr_ctc.model = C.CString(config.ModelConfig.FireRedAsrCtc.Model)
+
+	c.model_config.qwen3_asr.conv_frontend = C.CString(config.ModelConfig.Qwen3ASR.ConvFrontend)
+	c.model_config.qwen3_asr.encoder = C.CString(config.ModelConfig.Qwen3ASR.Encoder)
+	c.model_config.qwen3_asr.decoder = C.CString(config.ModelConfig.Qwen3ASR.Decoder)
+	c.model_config.qwen3_asr.tokenizer = C.CString(config.ModelConfig.Qwen3ASR.Tokenizer)
+	c.model_config.qwen3_asr.max_total_len = C.int(config.ModelConfig.Qwen3ASR.MaxTotalLen)
+	c.model_config.qwen3_asr.max_new_tokens = C.int(config.ModelConfig.Qwen3ASR.MaxNewTokens)
+	c.model_config.qwen3_asr.temperature = C.float(config.ModelConfig.Qwen3ASR.Temperature)
+	c.model_config.qwen3_asr.top_p = C.float(config.ModelConfig.Qwen3ASR.TopP)
+	c.model_config.qwen3_asr.seed = C.int(config.ModelConfig.Qwen3ASR.Seed)
+	c.model_config.qwen3_asr.hotwords = C.CString(config.ModelConfig.Qwen3ASR.Hotwords)
+
+	c.model_config.w2v_bert_ctc.model = C.CString(config.ModelConfig.W2vBertCtc.Model)
 
 	c.model_config.tokens = C.CString(config.ModelConfig.Tokens)
 
@@ -660,6 +773,7 @@ func newCOfflineRecognizerConfig(config *OfflineRecognizerConfig) *C.struct_Sher
 	c.model_config.bpe_vocab = C.CString(config.ModelConfig.BpeVocab)
 
 	c.model_config.telespeech_ctc = C.CString(config.ModelConfig.TeleSpeechCtc)
+	c.model_config.kaldi.model_dir = C.CString(config.ModelConfig.Kaldi.ModelDir)
 
 	c.lm_config.model = C.CString(config.LmConfig.Model)
 	c.lm_config.scale = C.float(config.LmConfig.Scale)
@@ -678,6 +792,9 @@ func newCOfflineRecognizerConfig(config *OfflineRecognizerConfig) *C.struct_Sher
 
 	c.hr.lexicon = C.CString(config.Hr.Lexicon)
 	c.hr.rule_fsts = C.CString(config.Hr.RuleFsts)
+
+	c.ctc_fst_decoder_config.graph = C.CString(config.CtcFstDecoderConfig.Graph)
+	c.ctc_fst_decoder_config.max_active = C.int(config.CtcFstDecoderConfig.MaxActive)
 	return &c
 }
 func freeCOfflineRecognizerConfig(c *C.struct_SherpaOnnxOfflineRecognizerConfig) {
@@ -715,9 +832,18 @@ func freeCOfflineRecognizerConfig(c *C.struct_SherpaOnnxOfflineRecognizerConfig)
 		&c.model_config.canary.decoder,
 		&c.model_config.canary.src_lang,
 		&c.model_config.canary.tgt_lang,
+		&c.model_config.cohere_transcribe.encoder,
+		&c.model_config.cohere_transcribe.decoder,
+		&c.model_config.cohere_transcribe.language,
 		&c.model_config.wenet_ctc.model,
 		&c.model_config.medasr.model,
 		&c.model_config.fire_red_asr_ctc.model,
+		&c.model_config.qwen3_asr.conv_frontend,
+		&c.model_config.qwen3_asr.encoder,
+		&c.model_config.qwen3_asr.decoder,
+		&c.model_config.qwen3_asr.tokenizer,
+		&c.model_config.qwen3_asr.hotwords,
+		&c.model_config.w2v_bert_ctc.model,
 		&c.model_config.omnilingual.model,
 		&c.model_config.tokens,
 		&c.model_config.provider,
@@ -725,6 +851,7 @@ func freeCOfflineRecognizerConfig(c *C.struct_SherpaOnnxOfflineRecognizerConfig)
 		&c.model_config.modeling_unit,
 		&c.model_config.bpe_vocab,
 		&c.model_config.telespeech_ctc,
+		&c.model_config.kaldi.model_dir,
 		&c.lm_config.model,
 		&c.decoding_method,
 		&c.hotwords_file,
@@ -732,6 +859,7 @@ func freeCOfflineRecognizerConfig(c *C.struct_SherpaOnnxOfflineRecognizerConfig)
 		&c.rule_fars,
 		&c.hr.lexicon,
 		&c.hr.rule_fsts,
+		&c.ctc_fst_decoder_config.graph,
 	}
 
 	for _, field := range stringFields {
@@ -797,6 +925,33 @@ func (s *OfflineStream) AcceptWaveform(sampleRate int, samples []float32) {
 	C.SherpaOnnxAcceptWaveformOffline(s.impl, C.int(sampleRate), (*C.float)(&samples[0]), C.int(len(samples)))
 }
 
+// Set a key-value option on the offline stream.
+// This provides a generic mechanism for passing per-stream runtime parameters
+// to the recognizer (e.g., "task", "prompt").
+func (s *OfflineStream) SetOption(key string, value string) {
+	cKey := C.CString(key)
+	defer C.free(unsafe.Pointer(cKey))
+	cValue := C.CString(value)
+	defer C.free(unsafe.Pointer(cValue))
+	C.SherpaOnnxOfflineStreamSetOption(s.impl, cKey, cValue)
+}
+
+// Get a key-value option from the offline stream.
+// Returns an empty string if the option is not set.
+func (s *OfflineStream) GetOption(key string) string {
+	cKey := C.CString(key)
+	defer C.free(unsafe.Pointer(cKey))
+	return C.GoString(C.SherpaOnnxOfflineStreamGetOption(s.impl, cKey))
+}
+
+// Check whether the given option exists in the offline stream.
+// Return true if the option exists. Return false otherwise.
+func (s *OfflineStream) HasOption(key string) bool {
+	cKey := C.CString(key)
+	defer C.free(unsafe.Pointer(cKey))
+	return C.SherpaOnnxOfflineStreamHasOption(s.impl, cKey) == 1
+}
+
 // Decode the offline stream.
 func (recognizer *OfflineRecognizer) Decode(s *OfflineStream) {
 	C.SherpaOnnxDecodeOfflineStream(recognizer.impl, s.impl)
@@ -817,14 +972,14 @@ func (s *OfflineStream) GetResult() *OfflineRecognizerResult {
 	p := C.SherpaOnnxGetOfflineStreamResult(s.impl)
 	defer C.SherpaOnnxDestroyOfflineRecognizerResult(p)
 	n := int(p.count)
-	if n == 0 {
-		return nil
-	}
 	result := &OfflineRecognizerResult{}
 	result.Text = C.GoString(p.text)
 	result.Lang = C.GoString(p.lang)
 	result.Emotion = C.GoString(p.emotion)
 	result.Event = C.GoString(p.event)
+	if n == 0 {
+		return result
+	}
 	result.Tokens = make([]string, n)
 	tokens := unsafe.Slice(p.tokens_arr, n)
 	for i := 0; i < n; i++ {
@@ -844,6 +999,13 @@ func (s *OfflineStream) GetResult() *OfflineRecognizerResult {
 			result.Durations[i] = float32(durations[i])
 		}
 	}
+	if p.ys_log_probs != nil {
+		result.YsLogProbs = make([]float32, n)
+		ys_log_probs := unsafe.Slice(p.ys_log_probs, n)
+		for i := 0; i < n; i++ {
+			result.YsLogProbs[i] = float32(ys_log_probs[i])
+		}
+	}
 	return result
 }
 
@@ -856,7 +1018,7 @@ type OfflineTtsVitsModelConfig struct {
 	Model       string  // Path to the VITS onnx model
 	Lexicon     string  // Path to lexicon.txt
 	Tokens      string  // Path to tokens.txt
-	DataDir     string  // Path to espeak-ng-data directory
+	DataDir     string  // Deprecated. Ignored. Use Lexicon or phoneme_codepoints instead.
 	NoiseScale  float32 // noise scale for vits models. Please use 0.667 in general
 	NoiseScaleW float32 // noise scale for vits models. Please use 0.8 in general
 	LengthScale float32 // Please use 1.0 in general. Smaller -> Faster speech speed. Larger -> Slower speech speed
@@ -868,8 +1030,8 @@ type OfflineTtsMatchaModelConfig struct {
 	Vocoder       string  // Path to the vocoder model for MatchaTTS
 	Lexicon       string  // Path to lexicon.txt
 	Tokens        string  // Path to tokens.txt
-	DataDir       string  // Path to espeak-ng-data directory
-	NoiseScale    float32 // noise scale for vits models. Please use 0.667 in general
+	DataDir       string  // Deprecated. Ignored. Use Lexicon or PhonemeCodepoints instead.
+	NoiseScale    float32 // noise scale for matcha models. Please use 1.0 in general
 	LengthScale   float32 // Please use 1.0 in general. Smaller -> Faster speech speed. Larger -> Slower speech speed
 	DictDir       string  // unused
 }
@@ -878,7 +1040,7 @@ type OfflineTtsKokoroModelConfig struct {
 	Model       string  // Path to the model for kokoro
 	Voices      string  // Path to the voices.bin for kokoro
 	Tokens      string  // Path to tokens.txt
-	DataDir     string  // Path to espeak-ng-data directory
+	DataDir     string  // Deprecated. Ignored. Use Lexicon or phoneme_codepoints instead.
 	DictDir     string  // unused
 	Lexicon     string  // Path to lexicon files
 	Lang        string  // Example: es for Spanish, fr-fr for French. Can be empty
@@ -889,8 +1051,9 @@ type OfflineTtsKittenModelConfig struct {
 	Model       string  // Path to the model for kitten
 	Voices      string  // Path to the voices.bin for kitten
 	Tokens      string  // Path to tokens.txt
-	DataDir     string  // Path to espeak-ng-data directory
+	DataDir     string  // Deprecated. Ignored. Use Lexicon or PhonemeCodepoints instead.
 	LengthScale float32 // Please use 1.0 in general. Smaller -> Faster speech speed. Larger -> Slower speech speed
+	Lexicon     string  // Path to lexicon.txt
 }
 
 type OfflineTtsPocketModelConfig struct {
@@ -908,7 +1071,7 @@ type OfflineTtsZipvoiceModelConfig struct {
 	Tokens  string // Path to tokens.txt for ZipVoice
 	Encoder string // Path to text encoder (e.g. encoder.onnx)
 	Decoder string // Path to flow-matching decoder (e.g. fm_decoder.onnx)
-	DataDir string // Path to espeak-ng-data
+	DataDir string // Deprecated. Ignored. Use Lexicon or Tokens instead. (ZipVoice does not support PhonemeCodepoints.)
 	Lexicon string // Path to lexicon.txt (needed for zh)
 	Vocoder string // Path to vocoder (e.g. vocos_24khz.onnx)
 
@@ -975,6 +1138,22 @@ type GenerationConfig struct {
 
 	// Opaque JSON passed directly to C
 	Extra json.RawMessage
+
+	// Pre-phonemized input as Unicode codepoints. Each inner slice is one
+	// sentence. When set, it is used in place of the text argument; leave
+	// empty to use text with a lexicon.
+	//
+	// Phonemize the text yourself, e.g., with
+	// https://github.com/csukuangfj/piper-phonemize-go
+	//
+	// Mutually exclusive with Tokens.
+	PhonemeCodepoints [][]int32
+
+	// Pre-tokenized input, e.g., Chinese pinyin like "zhong1". Each inner
+	// slice is one sentence.
+	//
+	// Mutually exclusive with PhonemeCodepoints.
+	Tokens [][]string
 }
 
 // The offline tts class. It wraps a pointer from C.
@@ -1151,6 +1330,9 @@ func NewOfflineTts(config *OfflineTtsConfig) *OfflineTts {
 
 	c.model.kitten.length_scale = C.float(config.Model.Kitten.LengthScale)
 
+	c.model.kitten.lexicon = C.CString(config.Model.Kitten.Lexicon)
+	defer C.free(unsafe.Pointer(c.model.kitten.lexicon))
+
 	// zipvoice
 	c.model.zipvoice.tokens = C.CString(config.Model.Zipvoice.Tokens)
 	defer C.free(unsafe.Pointer(c.model.zipvoice.tokens))
@@ -1244,11 +1426,26 @@ func (tts *OfflineTts) SampleRate() int {
 	return int(C.SherpaOnnxOfflineTtsSampleRate(tts.impl))
 }
 
+// Lang returns the language/voice of the model, e.g., "en-us".
+// It returns an empty string if such information is not available.
+func (tts *OfflineTts) Lang() string {
+	p := C.SherpaOnnxOfflineTtsLang(tts.impl)
+	if p == nil {
+		return ""
+	}
+	defer C.SherpaOnnxDestroyOfflineTtsLang(p)
+	return C.GoString(p)
+}
+
 func (tts *OfflineTts) Generate(text string, sid int, speed float32) *GeneratedAudio {
 	s := C.CString(text)
 	defer C.free(unsafe.Pointer(s))
 
-	audio := C.SherpaOnnxOfflineTtsGenerate(tts.impl, s, C.int(sid), C.float(speed))
+	var cCfg C.struct_SherpaOnnxGenerationConfig
+	cCfg.sid = C.int(sid)
+	cCfg.speed = C.float(speed)
+
+	audio := C.SherpaOnnxOfflineTtsGenerateWithConfig(tts.impl, s, &cCfg, nil, nil)
 
 	if audio == nil {
 		return nil
@@ -1281,48 +1478,14 @@ func (tts *OfflineTts) GenerateWithZipvoice(
 	speed float32,
 	numSteps int,
 ) *GeneratedAudio {
-
-	cText := C.CString(text)
-	defer C.free(unsafe.Pointer(cText))
-
-	cPromptText := C.CString(promptText)
-	defer C.free(unsafe.Pointer(cPromptText))
-
-	var p *C.float
-	var n C.int
-	if len(promptSamples) > 0 {
-		p = (*C.float)(unsafe.Pointer(&promptSamples[0]))
-		n = C.int(len(promptSamples))
+	cfg := &GenerationConfig{
+		Speed:               speed,
+		NumSteps:            numSteps,
+		ReferenceAudio:      promptSamples,
+		ReferenceSampleRate: promptSampleRate,
+		ReferenceText:       promptText,
 	}
-
-	audio := C.SherpaOnnxOfflineTtsGenerateWithZipvoice(
-		tts.impl,
-		cText,
-		cPromptText,
-		p,
-		n,
-		C.int(promptSampleRate),
-		C.float(speed),
-		C.int(numSteps),
-	)
-	if audio == nil {
-		return nil
-	}
-	defer C.SherpaOnnxDestroyOfflineTtsGeneratedAudio(audio)
-
-	nn := int(audio.n)
-	arr := unsafe.Slice(
-		(*float32)(unsafe.Pointer(audio.samples)),
-		nn,
-	)
-
-	ans := &GeneratedAudio{
-		SampleRate: int(audio.sample_rate),
-		Samples:    make([]float32, nn),
-	}
-	copy(ans.Samples, arr)
-
-	return ans
+	return tts.GenerateWithConfig(text, cfg, nil)
 }
 
 func (tts *OfflineTts) GenerateWithCallback(
@@ -1331,53 +1494,19 @@ func (tts *OfflineTts) GenerateWithCallback(
 	speed float32,
 	cb sherpaOnnxGeneratedAudioCallbackWithArg,
 ) *GeneratedAudio {
+	cfg := &GenerationConfig{
+		Speed: speed,
+		Sid:   sid,
+	}
 
-	s := C.CString(text)
-	defer C.free(unsafe.Pointer(s))
-
-	var audio *C.struct_SherpaOnnxGeneratedAudio
-
+	var pcb sherpaOnnxGeneratedAudioProgressCallbackWithArg
 	if cb != nil {
-		h := cgo.NewHandle(cb)
-		defer h.Delete()
-
-		audio = C.SherpaOnnxOfflineTtsGenerateWithCallbackWithArg(
-			tts.impl,
-			s,
-			C.int(sid),
-			C.float(speed),
-			C.SherpaOnnxGeneratedAudioCallbackWithArg(C._cgoGeneratedAudioCallback),
-			unsafe.Pointer(&h),
-		)
-	} else {
-		audio = C.SherpaOnnxOfflineTtsGenerateWithCallbackWithArg(
-			tts.impl,
-			s,
-			C.int(sid),
-			C.float(speed),
-			nil,
-			nil,
-		)
+		pcb = func(samples []float32, _ float32) bool {
+			return cb(samples)
+		}
 	}
 
-	if audio == nil {
-		return nil
-	}
-	defer C.SherpaOnnxDestroyOfflineTtsGeneratedAudio(audio)
-
-	n := int(audio.n)
-	samples := unsafe.Slice(
-		(*float32)(unsafe.Pointer(audio.samples)),
-		n,
-	)
-
-	ans := &GeneratedAudio{
-		SampleRate: int(audio.sample_rate),
-		Samples:    make([]float32, n),
-	}
-	copy(ans.Samples, samples)
-
-	return ans
+	return tts.GenerateWithConfig(text, cfg, pcb)
 }
 
 func (tts *OfflineTts) GenerateWithProgressCallback(
@@ -1389,28 +1518,30 @@ func (tts *OfflineTts) GenerateWithProgressCallback(
 	s := C.CString(text)
 	defer C.free(unsafe.Pointer(s))
 
+	var cCfg C.struct_SherpaOnnxGenerationConfig
+	cCfg.sid = C.int(sid)
+	cCfg.speed = C.float(speed)
+
 	var audio *C.struct_SherpaOnnxGeneratedAudio
 
 	if cb != nil {
 		h := cgo.NewHandle(cb)
 		defer h.Delete()
 
-		audio = C.SherpaOnnxOfflineTtsGenerateWithProgressCallbackWithArg(
+		audio = C.SherpaOnnxOfflineTtsGenerateWithConfig(
 			tts.impl,
 			s,
-			C.int(sid),
-			C.float(speed),
+			&cCfg,
 			C.SherpaOnnxGeneratedAudioProgressCallbackWithArg(
 				C._cgoGeneratedAudioProgressCallback,
 			),
 			unsafe.Pointer(&h),
 		)
 	} else {
-		audio = C.SherpaOnnxOfflineTtsGenerateWithProgressCallbackWithArg(
+		audio = C.SherpaOnnxOfflineTtsGenerateWithConfig(
 			tts.impl,
 			s,
-			C.int(sid),
-			C.float(speed),
+			&cCfg,
 			nil,
 			nil,
 		)
@@ -1457,7 +1588,7 @@ func (tts *OfflineTts) GenerateWithConfig(
 	var cReferenceAudio *C.float
 	if len(cfg.ReferenceAudio) > 0 {
 		cReferenceAudio = (*C.float)(C.malloc(C.size_t(len(cfg.ReferenceAudio)) * C.size_t(unsafe.Sizeof(C.float(0)))))
-		slice := (*[1 << 30]C.float)(unsafe.Pointer(cReferenceAudio))[:len(cfg.ReferenceAudio):len(cfg.ReferenceAudio)]
+		slice := unsafe.Slice((*C.float)(unsafe.Pointer(cReferenceAudio)), len(cfg.ReferenceAudio))
 		for i, v := range cfg.ReferenceAudio {
 			slice[i] = C.float(v)
 		}
@@ -1481,6 +1612,70 @@ func (tts *OfflineTts) GenerateWithConfig(
 	}
 
 	cCfg.extra = cExtra
+
+	// Flatten PhonemeCodepoints; the C API takes a flat array plus the
+	// length of each sentence. The arrays are allocated in C memory to
+	// follow the cgo pointer rules and are freed after use.
+	if len(cfg.PhonemeCodepoints) > 0 {
+		numCodepoints := 0
+		for _, sentence := range cfg.PhonemeCodepoints {
+			numCodepoints += len(sentence)
+		}
+		if numCodepoints > 0 {
+			cFlatCodepoints := (*C.int32_t)(C.malloc(C.size_t(numCodepoints) * C.size_t(unsafe.Sizeof(C.int32_t(0)))))
+			defer C.free(unsafe.Pointer(cFlatCodepoints))
+			cCodepointLens := (*C.int32_t)(C.malloc(C.size_t(len(cfg.PhonemeCodepoints)) * C.size_t(unsafe.Sizeof(C.int32_t(0)))))
+			defer C.free(unsafe.Pointer(cCodepointLens))
+
+			flat := unsafe.Slice(cFlatCodepoints, numCodepoints)
+			lens := unsafe.Slice(cCodepointLens, len(cfg.PhonemeCodepoints))
+			k := 0
+			for i, sentence := range cfg.PhonemeCodepoints {
+				for _, cp := range sentence {
+					flat[k] = C.int32_t(cp)
+					k++
+				}
+				lens[i] = C.int32_t(len(sentence))
+			}
+
+			cCfg.phoneme_codepoints = cFlatCodepoints
+			cCfg.phoneme_codepoints_lens = cCodepointLens
+			cCfg.phoneme_codepoints_num_sentences = C.int32_t(len(cfg.PhonemeCodepoints))
+		}
+	}
+
+	// Flatten Tokens; the C API takes a flat array plus the length of each
+	// sentence. Same C-memory allocation as above; the token strings are
+	// copied to C memory and freed after use.
+	if len(cfg.Tokens) > 0 {
+		numTokens := 0
+		for _, sentence := range cfg.Tokens {
+			numTokens += len(sentence)
+		}
+		if numTokens > 0 {
+			cFlatTokens := (**C.char)(C.malloc(C.size_t(numTokens) * C.size_t(unsafe.Sizeof(uintptr(0)))))
+			defer C.free(unsafe.Pointer(cFlatTokens))
+			cTokenLens := (*C.int32_t)(C.malloc(C.size_t(len(cfg.Tokens)) * C.size_t(unsafe.Sizeof(C.int32_t(0)))))
+			defer C.free(unsafe.Pointer(cTokenLens))
+
+			flat := unsafe.Slice(cFlatTokens, numTokens)
+			lens := unsafe.Slice(cTokenLens, len(cfg.Tokens))
+			k := 0
+			for i, sentence := range cfg.Tokens {
+				for _, tok := range sentence {
+					s := C.CString(tok)
+					defer C.free(unsafe.Pointer(s))
+					flat[k] = s
+					k++
+				}
+				lens[i] = C.int32_t(len(sentence))
+			}
+
+			cCfg.tokens = cFlatTokens
+			cCfg.tokens_lens = cTokenLens
+			cCfg.tokens_num_sentences = C.int32_t(len(cfg.Tokens))
+		}
+	}
 
 	var audio *C.struct_SherpaOnnxGeneratedAudio
 	if cb != nil {
@@ -1569,13 +1764,25 @@ type TenVadModelConfig struct {
 	MaxSpeechDuration  float32
 }
 
+type FireRedVadModelConfig struct {
+	Model              string
+	Threshold          float32
+	MinSilenceDuration float32
+	MinSpeechDuration  float32
+	MaxSpeechDuration  float32
+}
+
+// VadModelConfig configures exactly one of SileroVad, TenVad, or FireRedVad.
+// Zero window sizes use the model defaults; input chunks need not match them.
 type VadModelConfig struct {
-	SileroVad  SileroVadModelConfig
-	TenVad     TenVadModelConfig
+	SileroVad SileroVadModelConfig
+	TenVad    TenVadModelConfig
+	// Deprecated: SampleRate is ignored. Use VoiceActivityDetector.SampleRate.
 	SampleRate int
 	NumThreads int
 	Provider   string
 	Debug      int
+	FireRedVad FireRedVadModelConfig
 }
 
 type CircularBuffer struct {
@@ -1597,8 +1804,8 @@ func (buffer *CircularBuffer) Push(samples []float32) {
 	C.SherpaOnnxCircularBufferPush(buffer.impl, (*C.float)(&samples[0]), C.int(len(samples)))
 }
 
-func (buffer *CircularBuffer) Get(start int, n int) []float32 {
-	samples := C.SherpaOnnxCircularBufferGet(buffer.impl, C.int(start), C.int(n))
+func (buffer *CircularBuffer) Get(start int64, n int) []float32 {
+	samples := C.SherpaOnnxCircularBufferGet(buffer.impl, C.int64_t(start), C.int(n))
 	defer C.SherpaOnnxCircularBufferFree(samples)
 
 	result := make([]float32, n)
@@ -1619,8 +1826,8 @@ func (buffer *CircularBuffer) Size() int {
 	return int(C.SherpaOnnxCircularBufferSize(buffer.impl))
 }
 
-func (buffer *CircularBuffer) Head() int {
-	return int(C.SherpaOnnxCircularBufferHead(buffer.impl))
+func (buffer *CircularBuffer) Head() int64 {
+	return int64(C.SherpaOnnxCircularBufferHead(buffer.impl))
 }
 
 func (buffer *CircularBuffer) Reset() {
@@ -1628,12 +1835,13 @@ func (buffer *CircularBuffer) Reset() {
 }
 
 type SpeechSegment struct {
-	Start   int
+	Start   int64
 	Samples []float32
 }
 
 type VoiceActivityDetector struct {
-	impl *C.struct_SherpaOnnxVoiceActivityDetector
+	impl          *C.struct_SherpaOnnxVoiceActivityDetector
+	defaultStream *OnlineStream
 }
 
 func NewVoiceActivityDetector(config *VadModelConfig, bufferSizeInSeconds float32) *VoiceActivityDetector {
@@ -1657,72 +1865,194 @@ func NewVoiceActivityDetector(config *VadModelConfig, bufferSizeInSeconds float3
 	c.ten_vad.window_size = C.int(config.TenVad.WindowSize)
 	c.ten_vad.max_speech_duration = C.float(config.TenVad.MaxSpeechDuration)
 
-	c.sample_rate = C.int(config.SampleRate)
 	c.num_threads = C.int(config.NumThreads)
 	c.provider = C.CString(config.Provider)
 	defer C.free(unsafe.Pointer(c.provider))
 
 	c.debug = C.int(config.Debug)
 
+	c.fire_red_vad.model = C.CString(config.FireRedVad.Model)
+	defer C.free(unsafe.Pointer(c.fire_red_vad.model))
+	c.fire_red_vad.threshold = C.float(config.FireRedVad.Threshold)
+	c.fire_red_vad.min_silence_duration = C.float(config.FireRedVad.MinSilenceDuration)
+	c.fire_red_vad.min_speech_duration = C.float(config.FireRedVad.MinSpeechDuration)
+	c.fire_red_vad.max_speech_duration = C.float(config.FireRedVad.MaxSpeechDuration)
+
 	impl := C.SherpaOnnxCreateVoiceActivityDetector(&c, C.float(bufferSizeInSeconds))
 	if impl == nil {
 		return nil
 	}
-	vad := &VoiceActivityDetector{}
-	vad.impl = impl
+	vad := &VoiceActivityDetector{impl: impl}
+	vad.defaultStream = vad.CreateStream()
+	if vad.defaultStream == nil {
+		C.SherpaOnnxDestroyVoiceActivityDetector(impl)
+		return nil
+	}
 	return vad
 }
 
 func DeleteVoiceActivityDetector(vad *VoiceActivityDetector) {
+	if vad.defaultStream != nil {
+		DeleteOnlineStream(vad.defaultStream)
+		vad.defaultStream = nil
+	}
 	C.SherpaOnnxDestroyVoiceActivityDetector(vad.impl)
 	vad.impl = nil
 }
 
+// AcceptWaveform processes samples at the model sample rate using the detector's
+// private default stream. Consume queued segments through Front and Pop.
+// For independent audio sources, use OnlineStream.AcceptWaveform on a stream
+// returned by CreateStream instead.
 func (vad *VoiceActivityDetector) AcceptWaveform(samples []float32) {
-	C.SherpaOnnxVoiceActivityDetectorAcceptWaveform(vad.impl, (*C.float)(&samples[0]), C.int(len(samples)))
+	// Bound the pending input when callers pass an entire recording at once.
+	sampleRate := vad.SampleRate()
+	chunkSize := sampleRate / 5
+	if chunkSize < 1 {
+		chunkSize = 1
+	}
+	for start := 0; start < len(samples); start += chunkSize {
+		end := start + chunkSize
+		if end > len(samples) {
+			end = len(samples)
+		}
+		vad.defaultStream.AcceptWaveform(sampleRate, samples[start:end])
+		for vad.IsReady(vad.defaultStream) {
+			vad.Process(vad.defaultStream)
+		}
+	}
 }
 
+// IsEmpty uses the detector's private default stream.
+// For independent audio sources, use IsEmptyWithStream instead.
 func (vad *VoiceActivityDetector) IsEmpty() bool {
-	return int(C.SherpaOnnxVoiceActivityDetectorEmpty(vad.impl)) == 1
+	return vad.IsEmptyWithStream(vad.defaultStream)
 }
 
+// IsSpeech uses the detector's private default stream.
+// For independent audio sources, use IsSpeechWithStream instead.
 func (vad *VoiceActivityDetector) IsSpeech() bool {
-	return int(C.SherpaOnnxVoiceActivityDetectorDetected(vad.impl)) == 1
+	return vad.IsSpeechWithStream(vad.defaultStream)
 }
 
+// Pop uses the detector's private default stream.
+// For independent audio sources, use PopWithStream instead.
 func (vad *VoiceActivityDetector) Pop() {
-	C.SherpaOnnxVoiceActivityDetectorPop(vad.impl)
+	vad.PopWithStream(vad.defaultStream)
 }
 
+// Clear uses the detector's private default stream.
+// For independent audio sources, use ClearWithStream instead.
 func (vad *VoiceActivityDetector) Clear() {
-	C.SherpaOnnxVoiceActivityDetectorClear(vad.impl)
+	vad.ClearWithStream(vad.defaultStream)
 }
 
+// Front uses the detector's private default stream.
+// For independent audio sources, use FrontWithStream instead.
 func (vad *VoiceActivityDetector) Front() *SpeechSegment {
-	f := C.SherpaOnnxVoiceActivityDetectorFront(vad.impl)
+	return vad.FrontWithStream(vad.defaultStream)
+}
+
+func copySpeechSegment(f *C.struct_SherpaOnnxSpeechSegment) *SpeechSegment {
+	if f == nil {
+		return nil
+	}
 	defer C.SherpaOnnxDestroySpeechSegment(f)
 
-	ans := &SpeechSegment{}
-	ans.Start = int(f.start)
-
-	n := int(f.n)
-	ans.Samples = make([]float32, n)
-
-	samples := unsafe.Slice(f.samples, n)
-
-	for i := 0; i < n; i++ {
-		ans.Samples[i] = float32(samples[i])
+	ans := &SpeechSegment{Start: int64(f.start), Samples: make([]float32, int(f.n))}
+	for i, value := range unsafe.Slice(f.samples, int(f.n)) {
+		ans.Samples[i] = float32(value)
 	}
-
 	return ans
 }
 
+// Reset uses the detector's private default stream.
+// For independent audio sources, use ResetWithStream instead.
 func (vad *VoiceActivityDetector) Reset() {
-	C.SherpaOnnxVoiceActivityDetectorReset(vad.impl)
+	vad.ResetWithStream(vad.defaultStream)
 }
 
+// Flush finishes input and finalizes speech on the private default stream.
+// Consume any remaining segments; call Reset before accepting more input.
+// For independent audio sources, use FlushWithStream instead.
 func (vad *VoiceActivityDetector) Flush() {
-	C.SherpaOnnxVoiceActivityDetectorFlush(vad.impl)
+	vad.FlushWithStream(vad.defaultStream)
+}
+
+// SampleRate returns the loaded model's sample rate. Segment samples and start
+// indices use this rate, even when input audio has a different sample rate.
+func (vad *VoiceActivityDetector) SampleRate() int {
+	return int(C.SherpaOnnxVoiceActivityDetectorSampleRate(vad.impl))
+}
+
+// CreateStream creates an independent VAD stream sharing this detector's model.
+// Feed it using OnlineStream.AcceptWaveform with the input audio's sample rate.
+// Destroy it with DeleteOnlineStream before destroying the detector. Only pass
+// it to the detector that created it, and synchronize access to the same stream.
+func (vad *VoiceActivityDetector) CreateStream() *OnlineStream {
+	impl := C.SherpaOnnxVoiceActivityDetectorCreateStream(vad.impl)
+	if impl == nil {
+		return nil
+	}
+	return &OnlineStream{impl: impl}
+}
+
+// IsReady reports whether the stream has a model window ready to process.
+func (vad *VoiceActivityDetector) IsReady(stream *OnlineStream) bool {
+	return C.SherpaOnnxVoiceActivityDetectorIsReady(vad.impl, stream.impl) != 0
+}
+
+// Process processes one ready window. After EVERY call, check IsSpeechWithStream
+// and drain FrontWithStream/PopWithStream while !IsEmptyWithStream, inside the
+// IsReady loop, before processing the next window. After the final input chunk,
+// call FlushWithStream and drain the queue even if IsReady returns false.
+func (vad *VoiceActivityDetector) Process(stream *OnlineStream) {
+	C.SherpaOnnxVoiceActivityDetectorProcess(vad.impl, stream.impl)
+}
+
+// IsEmptyWithStream reports whether the completed segment queue is empty.
+func (vad *VoiceActivityDetector) IsEmptyWithStream(stream *OnlineStream) bool {
+	return C.SherpaOnnxVoiceActivityDetectorEmptyWithStream(vad.impl, stream.impl) != 0
+}
+
+// IsSpeechWithStream reports the stream's current speech activity.
+func (vad *VoiceActivityDetector) IsSpeechWithStream(stream *OnlineStream) bool {
+	return C.SherpaOnnxVoiceActivityDetectorDetectedWithStream(vad.impl, stream.impl) != 0
+}
+
+// PopWithStream removes the first completed segment from the stream's queue.
+func (vad *VoiceActivityDetector) PopWithStream(stream *OnlineStream) {
+	C.SherpaOnnxVoiceActivityDetectorPopWithStream(vad.impl, stream.impl)
+}
+
+// ClearWithStream clears queued segments without resetting speech detection.
+func (vad *VoiceActivityDetector) ClearWithStream(stream *OnlineStream) {
+	C.SherpaOnnxVoiceActivityDetectorClearWithStream(vad.impl, stream.impl)
+}
+
+// FrontWithStream copies the first completed segment, or returns nil if empty.
+// The returned samples remain valid after popping or destroying the stream.
+func (vad *VoiceActivityDetector) FrontWithStream(stream *OnlineStream) *SpeechSegment {
+	return copySpeechSegment(C.SherpaOnnxVoiceActivityDetectorFrontWithStream(vad.impl, stream.impl))
+}
+
+// CurrentSegmentWithStream copies the ongoing speech, or returns nil if none.
+// This does not pop a completed segment.
+func (vad *VoiceActivityDetector) CurrentSegmentWithStream(stream *OnlineStream) *SpeechSegment {
+	return copySpeechSegment(C.SherpaOnnxVoiceActivityDetectorCurrentSegmentWithStream(vad.impl, stream.impl))
+}
+
+// ResetWithStream clears detection state, queued segments, and input-finished
+// state so the stream can accept a new recording.
+func (vad *VoiceActivityDetector) ResetWithStream(stream *OnlineStream) {
+	C.SherpaOnnxVoiceActivityDetectorResetWithStream(vad.impl, stream.impl)
+}
+
+// FlushWithStream finishes input, processes remaining windows, and finalizes
+// ongoing speech. Drain the queue afterward, even when IsReady is false.
+// Further input is ignored until ResetWithStream is called.
+func (vad *VoiceActivityDetector) FlushWithStream(stream *OnlineStream) {
+	C.SherpaOnnxVoiceActivityDetectorFlushWithStream(vad.impl, stream.impl)
 }
 
 // Spoken language identification
@@ -2013,7 +2343,8 @@ func ReadWave(filename string) *Wave {
 // For offline speaker diarization
 // ============================================================
 type OfflineSpeakerSegmentationPyannoteModelConfig struct {
-	Model string
+	Model            string
+	WindowShiftRatio float32
 }
 
 type OfflineSpeakerSegmentationModelConfig struct {
@@ -2024,8 +2355,9 @@ type OfflineSpeakerSegmentationModelConfig struct {
 }
 
 type FastClusteringConfig struct {
-	NumClusters int
-	Threshold   float32
+	NumClusters       int
+	Threshold         float32
+	ComputeConfidence int // 1 to enable per-segment confidence computation
 }
 
 type OfflineSpeakerDiarizationConfig struct {
@@ -2049,6 +2381,7 @@ func NewOfflineSpeakerDiarization(config *OfflineSpeakerDiarizationConfig) *Offl
 	c := C.struct_SherpaOnnxOfflineSpeakerDiarizationConfig{}
 	c.segmentation.pyannote.model = C.CString(config.Segmentation.Pyannote.Model)
 	defer C.free(unsafe.Pointer(c.segmentation.pyannote.model))
+	c.segmentation.pyannote.window_shift_ratio = C.float(config.Segmentation.Pyannote.WindowShiftRatio)
 
 	c.segmentation.num_threads = C.int(config.Segmentation.NumThreads)
 
@@ -2069,6 +2402,7 @@ func NewOfflineSpeakerDiarization(config *OfflineSpeakerDiarizationConfig) *Offl
 
 	c.clustering.num_clusters = C.int(config.Clustering.NumClusters)
 	c.clustering.threshold = C.float(config.Clustering.Threshold)
+	c.clustering.compute_confidence = C.int(config.Clustering.ComputeConfidence)
 	c.min_duration_on = C.float(config.MinDurationOn)
 	c.min_duration_off = C.float(config.MinDurationOff)
 
@@ -2094,14 +2428,16 @@ func (sd *OfflineSpeakerDiarization) SetConfig(config *OfflineSpeakerDiarization
 
 	c.clustering.num_clusters = C.int(config.Clustering.NumClusters)
 	c.clustering.threshold = C.float(config.Clustering.Threshold)
+	c.clustering.compute_confidence = C.int(config.Clustering.ComputeConfidence)
 
 	C.SherpaOnnxOfflineSpeakerDiarizationSetConfig(sd.impl, &c)
 }
 
 type OfflineSpeakerDiarizationSegment struct {
-	Start   float32
-	End     float32
-	Speaker int
+	Start      float32
+	End        float32
+	Speaker    int
+	Confidence float32 // range between [-1, 1], -2 if unavailable
 }
 
 func (sd *OfflineSpeakerDiarization) Process(samples []float32) []OfflineSpeakerDiarizationSegment {
@@ -2125,6 +2461,7 @@ func (sd *OfflineSpeakerDiarization) Process(samples []float32) []OfflineSpeaker
 		ans[i].Start = float32(p[i].start)
 		ans[i].End = float32(p[i].end)
 		ans[i].Speaker = int(p[i].speaker)
+		ans[i].Confidence = float32(p[i].confidence)
 	}
 
 	return ans
@@ -2503,12 +2840,36 @@ type OfflineSpeechDenoiserGtcrnModelConfig struct {
 }
 
 type OfflineSpeechDenoiserDpdfNetModelConfig struct {
-	Model string
+	Model              string
+	AttenuationLimitDb float32
+}
+
+// VoxLock keeps the voice of one speaker (the caller) and removes the other
+// voices. The model is from https://github.com/arbazsiddiqui/voxlock
+type OfflineSpeechDenoiserVoxLockModelConfig struct {
+	// Path to the VoxLock enroll model, e.g., enroll.onnx. It runs once on a
+	// voice sample of the speaker to keep.
+	EnrollModel string
+
+	// Path to the VoxLock chunk model, e.g., chunk.onnx or chunk_int8.onnx.
+	// It runs on each chunk of the audio.
+	ChunkModel string
+
+	// Optional. Path to a wave file with at least 3 seconds of the caller's
+	// voice. VoxLock keeps this voice and removes the others. From a longer
+	// file, it uses the loudest 3 seconds within the first 30 seconds. A file
+	// that is shorter or cannot be read is ignored, as if it were empty. If
+	// empty or ignored, the voice sample is taken from the input audio: the
+	// offline denoiser uses the loudest 3 seconds in the first 15 seconds of
+	// the input, and the online denoiser passes the audio through unchanged
+	// until 3 seconds of speech have been heard, then uses that speech.
+	VoiceSample string
 }
 
 type OfflineSpeechDenoiserModelConfig struct {
 	Gtcrn      OfflineSpeechDenoiserGtcrnModelConfig
 	DpdfNet    OfflineSpeechDenoiserDpdfNetModelConfig
+	VoxLock    OfflineSpeechDenoiserVoxLockModelConfig
 	NumThreads int32
 	Debug      int32
 	Provider   string
@@ -2583,6 +2944,14 @@ func NewOfflineSpeechDenoiser(config *OfflineSpeechDenoiserConfig) *OfflineSpeec
 	defer C.free(unsafe.Pointer(c.model.gtcrn.model))
 	c.model.dpdfnet.model = C.CString(config.Model.DpdfNet.Model)
 	defer C.free(unsafe.Pointer(c.model.dpdfnet.model))
+	c.model.dpdfnet.attenuation_limit_db = C.float(config.Model.DpdfNet.AttenuationLimitDb)
+
+	c.model.voxlock.enroll_model = C.CString(config.Model.VoxLock.EnrollModel)
+	defer C.free(unsafe.Pointer(c.model.voxlock.enroll_model))
+	c.model.voxlock.chunk_model = C.CString(config.Model.VoxLock.ChunkModel)
+	defer C.free(unsafe.Pointer(c.model.voxlock.chunk_model))
+	c.model.voxlock.voice_sample = C.CString(config.Model.VoxLock.VoiceSample)
+	defer C.free(unsafe.Pointer(c.model.voxlock.voice_sample))
 
 	c.model.num_threads = C.int(config.Model.NumThreads)
 	c.model.debug = C.int(config.Model.Debug)
@@ -2633,6 +3002,13 @@ func NewOnlineSpeechDenoiser(config *OnlineSpeechDenoiserConfig) *OnlineSpeechDe
 	c.model.dpdfnet.model = C.CString(config.Model.DpdfNet.Model)
 	defer C.free(unsafe.Pointer(c.model.dpdfnet.model))
 
+	c.model.voxlock.enroll_model = C.CString(config.Model.VoxLock.EnrollModel)
+	defer C.free(unsafe.Pointer(c.model.voxlock.enroll_model))
+	c.model.voxlock.chunk_model = C.CString(config.Model.VoxLock.ChunkModel)
+	defer C.free(unsafe.Pointer(c.model.voxlock.chunk_model))
+	c.model.voxlock.voice_sample = C.CString(config.Model.VoxLock.VoiceSample)
+	defer C.free(unsafe.Pointer(c.model.voxlock.voice_sample))
+
 	c.model.num_threads = C.int(config.Model.NumThreads)
 	c.model.debug = C.int(config.Model.Debug)
 
@@ -2681,4 +3057,392 @@ func GetGitSha1() string {
 
 func GetGitDate() string {
 	return C.GoString(C.SherpaOnnxGetGitDate())
+}
+
+// GetOnnxruntimeVersion returns the onnxruntime version string used by the library.
+func GetOnnxruntimeVersion() string {
+	return C.GoString(C.SherpaOnnxGetOnnxruntimeVersionStr())
+}
+
+type OfflineSourceSeparationSpleeterModelConfig struct {
+	Vocals        string
+	Accompaniment string
+}
+
+// UvrConfig wraps SherpaOnnxOfflineSourceSeparationUvrModelConfig
+type OfflineSourceSeparationUvrModelConfig struct {
+	Model string
+}
+
+type OfflineSourceSeparationModelConfig struct {
+	Spleeter   OfflineSourceSeparationSpleeterModelConfig
+	Uvr        OfflineSourceSeparationUvrModelConfig
+	NumThreads int
+	Debug      bool
+	Provider   string // e.g., "cpu", "cuda", "coreml"
+}
+
+// Config is the top-level configuration class
+type OfflineSourceSeparationConfig struct {
+	Model OfflineSourceSeparationModelConfig
+}
+
+type AudioBuffer struct {
+	Samples           []float32
+	ChannelCount      int
+	SampleRate        int
+	SamplesPerChannel int
+	cWave             *C.SherpaOnnxMultiChannelWave // Pointer if C-managed
+}
+
+// NewAudioBuffer creates a buffer from Go-managed memory
+func NewAudioBuffer(samples []float32, channelCount int, sampleRate int) *AudioBuffer {
+	return &AudioBuffer{
+		Samples:           samples,
+		ChannelCount:      channelCount,
+		SampleRate:        sampleRate,
+		SamplesPerChannel: len(samples) / channelCount,
+	}
+}
+
+// ReadWave reads from disk into C-managed memory (Zero-Copy)
+// Note that you have to use AudioBuffer.Release() to avoid memory leak
+func ReadWaveMultiChannel(filename string) *AudioBuffer {
+	cStr := C.CString(filename)
+	defer C.free(unsafe.Pointer(cStr))
+
+	ptr := C.SherpaOnnxReadWaveMultiChannel(cStr)
+	if ptr == nil {
+		return nil
+	}
+
+	buf := &AudioBuffer{
+		ChannelCount:      int(ptr.num_channels),
+		SamplesPerChannel: int(ptr.num_samples),
+		SampleRate:        int(ptr.sample_rate),
+		cWave:             ptr,
+	}
+
+	total := buf.ChannelCount * buf.SamplesPerChannel
+	// View C memory as a Go slice
+	buf.Samples = unsafe.Slice((*float32)(unsafe.Pointer(*ptr.samples)), total)
+	return buf
+}
+
+// Release manually frees C-allocated memory
+func (b *AudioBuffer) Release() {
+	if b.cWave != nil {
+		C.SherpaOnnxFreeMultiChannelWave(b.cWave)
+		b.cWave = nil
+		b.Samples = nil
+	}
+}
+
+func (b *AudioBuffer) Save(filename string) bool {
+	if len(b.Samples) == 0 {
+		return false
+	}
+	cStr := C.CString(filename)
+	defer C.free(unsafe.Pointer(cStr))
+
+	// Allocate the pointer array in C memory to avoid "Go pointer to Go pointer" panic.
+	// We need an array of (float*) with size (ChannelCount).
+	ptrSize := unsafe.Sizeof((*C.float)(nil))
+	cPtrs := (*[1 << 20]*C.float)(C.malloc(C.size_t(uintptr(b.ChannelCount) * ptrSize)))
+	defer C.free(unsafe.Pointer(cPtrs))
+
+	for i := 0; i < b.ChannelCount; i++ {
+		offset := i * b.SamplesPerChannel
+		// It is safe to pass a pointer to Go memory as a C argument,
+		// but NOT as a member of a Go-allocated struct/slice passed to C.
+		cPtrs[i] = (*C.float)(unsafe.Pointer(&b.Samples[offset]))
+	}
+
+	res := C.SherpaOnnxWriteWaveMultiChannel(
+		(**C.float)(unsafe.Pointer(cPtrs)),
+		C.int32_t(b.SamplesPerChannel),
+		C.int32_t(b.SampleRate),
+		C.int32_t(b.ChannelCount),
+		cStr,
+	)
+	return res == 1
+}
+
+type SourceSeparator struct {
+	handle *C.SherpaOnnxOfflineSourceSeparation
+}
+
+// Please use SourceSeparator.Delete() to avoid memory leak
+func NewSourceSeparator(cfg OfflineSourceSeparationConfig) *SourceSeparator {
+	var cCfg C.SherpaOnnxOfflineSourceSeparationConfig
+
+	// Map Model Config
+	cCfg.model.num_threads = C.int32_t(cfg.Model.NumThreads)
+	if cfg.Model.Debug {
+		cCfg.model.debug = 1
+	}
+
+	// Helper to track and free C strings
+	var allocated []*C.char
+	toC := func(s string) *C.char {
+		if s == "" {
+			return nil
+		}
+		ptr := C.CString(s)
+		allocated = append(allocated, ptr)
+		return ptr
+	}
+
+	// String conversions
+	cCfg.model.provider = toC(cfg.Model.Provider)
+	cCfg.model.spleeter.vocals = toC(cfg.Model.Spleeter.Vocals)
+	cCfg.model.spleeter.accompaniment = toC(cfg.Model.Spleeter.Accompaniment)
+	cCfg.model.uvr.model = toC(cfg.Model.Uvr.Model)
+
+	// Free strings after creation call
+	defer func() {
+		for _, ptr := range allocated {
+			C.free(unsafe.Pointer(ptr))
+		}
+	}()
+
+	h := C.SherpaOnnxCreateOfflineSourceSeparation(&cCfg)
+	if h == nil {
+		return nil
+	}
+
+	return &SourceSeparator{handle: h}
+}
+
+func (ss *SourceSeparator) Delete() {
+	if ss.handle != nil {
+		C.SherpaOnnxDestroyOfflineSourceSeparation(ss.handle)
+		ss.handle = nil
+	}
+}
+
+func (ss *SourceSeparator) Process(buf *AudioBuffer) []*AudioBuffer {
+	if ss.handle == nil || len(buf.Samples) == 0 {
+		return nil
+	}
+
+	// FIX: Allocate the pointer array in C memory
+	ptrSize := unsafe.Sizeof((*C.float)(nil))
+	cPtrs := (*[1 << 20]*C.float)(C.malloc(C.size_t(uintptr(buf.ChannelCount) * ptrSize)))
+	defer C.free(unsafe.Pointer(cPtrs))
+
+	for i := 0; i < buf.ChannelCount; i++ {
+		offset := i * buf.SamplesPerChannel
+		cPtrs[i] = (*C.float)(unsafe.Pointer(&buf.Samples[offset]))
+	}
+
+	cOut := C.SherpaOnnxOfflineSourceSeparationProcess(
+		ss.handle,
+		(**C.float)(unsafe.Pointer(cPtrs)),
+		C.int32_t(buf.ChannelCount),
+		C.int32_t(buf.SamplesPerChannel),
+		C.int32_t(buf.SampleRate),
+	)
+	if cOut == nil {
+		return nil
+	}
+	defer C.SherpaOnnxDestroySourceSeparationOutput(cOut)
+
+	numStems := int(cOut.num_stems)
+	sampleRate := int(cOut.sample_rate)
+	stems := make([]*AudioBuffer, numStems)
+
+	for i := 0; i < numStems; i++ {
+		cStem := (*[1 << 20]C.SherpaOnnxSourceSeparationStem)(unsafe.Pointer(cOut.stems))[i]
+		chCount := int(cStem.num_channels)
+		sCount := int(cStem.n)
+
+		flat := make([]float32, chCount*sCount)
+		for c := 0; c < chCount; c++ {
+			cChannelPtr := unsafe.Slice((**C.float)(unsafe.Pointer(cStem.samples)), chCount)[c]
+			source := unsafe.Slice((*float32)(unsafe.Pointer(cChannelPtr)), sCount)
+			copy(flat[c*sCount:], source)
+		}
+		stems[i] = NewAudioBuffer(flat, chCount, sampleRate)
+	}
+
+	return stems
+}
+
+// ============================================================
+// Forced alignment
+// ============================================================
+
+// Alignment options of a forced aligner. A stream can override any of them
+// before the alignment is computed. A value of 0 lets the C API use its
+// default for that option.
+type ForcedAlignmentOptions struct {
+	Beam            float32 // Decoding beam of the alignment search; 0 means the default 10
+	RetryBeam       float32 // Decoding beam of the retry pass; 0 means the default 40
+	TransitionScale float32 // Transition-probability scale; 0 means the default 1
+	SelfLoopScale   float32 // Self-loop probability scale; 0 means the default 0.1
+	AcousticScale   float32 // Acoustic likelihood scale; 0 means the default 0.1
+}
+
+// Configuration of a ForcedAligner.
+type ForcedAlignerConfig struct {
+	// ModelDir is the directory of one forced-alignment acoustic model.
+	// Required files: meta.json (feature chain + silence/OOV parameters),
+	// final.alimdl (the alignment model, kaldi format: TransitionModel +
+	// AmDiagGmm; note it is final.alimdl, NOT final.mdl), tree (the
+	// context dependency tree), lda.mat (required iff the feature chain is
+	// splice+LDA) and phones.txt (optional phone table; falls back to the
+	// phones list in meta.json when missing). Other files of the upstream
+	// model bundles are unused and ignored; missing required files are
+	// reported by name.
+	ModelDir string
+
+	// Lexicon is the pronunciation dictionary used to build the lexicon
+	// FST. One pronunciation per line: "key [probability columns ...]
+	// phone1 phone2 ...". Probability columns are ignored. Several lines
+	// under one key give several pronunciations of the same word/character
+	// and ALL are kept: each becomes a parallel path in the lexicon FST and
+	// the acoustics pick the one used by the alignment. A multi-token key
+	// writes one " || " separated phone group per word/character
+	// ("银行 || i n || h a ŋ"); single-token keys need no " || "
+	// ("行 x a ŋ"). Words without a pronunciation are reported as
+	// out-of-vocabulary and aligned as the model's OOV phone.
+	Lexicon string
+
+	Options ForcedAlignmentOptions // Default alignment options
+	Debug   int                    // True to print debug information
+}
+
+// One aligned interval: a phone in the "phones" tier or a word in the
+// "words" tier.
+type AlignmentInterval struct {
+	Start float32 // Start time in seconds
+	End   float32 // End time in seconds
+
+	// Text is the label of this interval: the word for a word interval, the
+	// phone symbol for a phone interval. It is empty for a silence gap in
+	// the "words" tier (Praat interval tiers must tile the full time range,
+	// so the gaps between words are intervals with empty text).
+	Text string
+}
+
+// One tier of the alignment (phones or words).
+type AlignmentTier struct {
+	Name      string // "phones" or "words"; never empty
+	Intervals []AlignmentInterval
+}
+
+// The result of ForcedAligner.Compute(): the phone and word boundaries of
+// one utterance, and the same content as a Praat TextGrid.
+type ForcedAlignmentResult struct {
+	Duration float32 // Duration of the aligned audio in seconds
+
+	// Tiers are the alignment tiers: Tiers[0].Name == "phones",
+	// Tiers[1].Name == "words". Empty for an empty result.
+	Tiers []AlignmentTier
+
+	// TextGrid is the alignment as a Praat TextGrid string. Write it to a
+	// .TextGrid file and open it with Praat (https://www.fon.hum.uva.nl/praat/)
+	// to visualize the phone and word boundaries. Empty for an empty result.
+	TextGrid string
+}
+
+type ForcedAligner struct {
+	impl *C.struct_SherpaOnnxForcedAligner
+}
+
+// NewForcedAligner creates a forced aligner from a model directory and a
+// pronunciation dictionary. It returns nil on failure, e.g. a missing
+// model file; see stderr for the reason.
+func NewForcedAligner(config *ForcedAlignerConfig) *ForcedAligner {
+	cfg := C.struct_SherpaOnnxForcedAlignerConfig{}
+	cfg.model_dir = C.CString(config.ModelDir)
+	defer C.free(unsafe.Pointer(cfg.model_dir))
+	cfg.lexicon = C.CString(config.Lexicon)
+	defer C.free(unsafe.Pointer(cfg.lexicon))
+	cfg.options.beam = C.float(config.Options.Beam)
+	cfg.options.retry_beam = C.float(config.Options.RetryBeam)
+	cfg.options.transition_scale = C.float(config.Options.TransitionScale)
+	cfg.options.self_loop_scale = C.float(config.Options.SelfLoopScale)
+	cfg.options.acoustic_scale = C.float(config.Options.AcousticScale)
+	cfg.debug = C.int(config.Debug)
+
+	impl := C.SherpaOnnxCreateForcedAligner(&cfg)
+	if impl == nil {
+		return nil
+	}
+	a := &ForcedAligner{}
+	a.impl = impl
+	return a
+}
+
+// DeleteForcedAligner frees the memory of a forced aligner.
+//
+// The user is responsible to invoke [DeleteForcedAligner]() to free the
+// memory.
+func DeleteForcedAligner(a *ForcedAligner) {
+	C.SherpaOnnxDestroyForcedAligner(a.impl)
+	a.impl = nil
+}
+
+// CreateStream creates an utterance stream. Fill it with
+// [OfflineStream.AcceptWaveform](), then pass it to
+// [ForcedAligner.Compute]().
+//
+// The user is responsible to invoke [DeleteOfflineStream]() to free it.
+func (a *ForcedAligner) CreateStream() *OfflineStream {
+	stream := &OfflineStream{}
+	stream.impl = C.SherpaOnnxForcedAlignerCreateStream(a.impl)
+	return stream
+}
+
+// Compute computes the alignment of one utterance.
+//
+// It returns nil when the alignment itself fails. The documented empty
+// result (empty text, no features, every word out-of-vocabulary, or word
+// boundaries cannot be recovered) comes back non-nil with empty Tiers and
+// an empty TextGrid.
+func (a *ForcedAligner) Compute(s *OfflineStream, text string) *ForcedAlignmentResult {
+	inputText := C.CString(text)
+	defer C.free(unsafe.Pointer(inputText))
+
+	p := C.SherpaOnnxForcedAlignerCompute(a.impl, s.impl, inputText)
+	if p == nil {
+		return nil
+	}
+	defer C.SherpaOnnxDestroyForcedAlignmentResult(p)
+
+	// Everything is copied into Go values before the deferred free runs.
+	result := &ForcedAlignmentResult{}
+	result.Duration = float32(p.duration)
+	result.TextGrid = C.GoString(p.textgrid)
+
+	n := int(p.num_tiers)
+	if n == 0 || p.tiers == nil {
+		return result
+	}
+	result.Tiers = make([]AlignmentTier, n)
+	tiers := unsafe.Slice(p.tiers, n)
+	for i := 0; i < n; i++ {
+		t := tiers[i]
+		tier := AlignmentTier{Name: C.GoString(t.name)}
+
+		m := int(t.num_intervals)
+		if m > 0 && t.intervals != nil {
+			tier.Intervals = make([]AlignmentInterval, m)
+			intervals := unsafe.Slice(t.intervals, m)
+			for k := 0; k < m; k++ {
+				iv := intervals[k]
+				tier.Intervals[k] = AlignmentInterval{
+					Start: float32(iv.start),
+					End:   float32(iv.end),
+					Text:  C.GoString(iv.text),
+				}
+			}
+		}
+
+		result.Tiers[i] = tier
+	}
+
+	return result
 }

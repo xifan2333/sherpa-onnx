@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+
 #if __ANDROID_API__ >= 9
 
 #include "android/asset_manager.h"
@@ -24,21 +25,26 @@
 #include "kaldifst/csrc/kaldi-fst-io.h"
 #include "onnxruntime_cxx_api.h"  // NOLINT
 #include "sherpa-onnx/csrc/file-utils.h"
+#include "sherpa-onnx/csrc/fst-utils.h"
 #include "sherpa-onnx/csrc/macros.h"
 #include "sherpa-onnx/csrc/offline-recognizer-canary-impl.h"
+#include "sherpa-onnx/csrc/offline-recognizer-cohere-transcribe-impl.h"
 #include "sherpa-onnx/csrc/offline-recognizer-ctc-impl.h"
 #include "sherpa-onnx/csrc/offline-recognizer-fire-red-asr-impl.h"
 #include "sherpa-onnx/csrc/offline-recognizer-funasr-nano-impl.h"
+#include "sherpa-onnx/csrc/offline-recognizer-kaldi-impl.h"
 #include "sherpa-onnx/csrc/offline-recognizer-moonshine-impl.h"
 #include "sherpa-onnx/csrc/offline-recognizer-moonshine-v2-impl.h"
 #include "sherpa-onnx/csrc/offline-recognizer-paraformer-impl.h"
 #include "sherpa-onnx/csrc/offline-recognizer-paraformer-tpl-impl.h"
+#include "sherpa-onnx/csrc/offline-recognizer-qwen3-asr-impl.h"
 #include "sherpa-onnx/csrc/offline-recognizer-sense-voice-impl.h"
 #include "sherpa-onnx/csrc/offline-recognizer-sense-voice-tpl-impl.h"
 #include "sherpa-onnx/csrc/offline-recognizer-transducer-impl.h"
 #include "sherpa-onnx/csrc/offline-recognizer-transducer-nemo-impl.h"
 #include "sherpa-onnx/csrc/offline-recognizer-whisper-impl.h"
 #include "sherpa-onnx/csrc/offline-recognizer-whisper-tpl-impl.h"
+#include "sherpa-onnx/csrc/session.h"
 #include "sherpa-onnx/csrc/text-utils.h"
 
 #if SHERPA_ONNX_ENABLE_RKNN
@@ -63,8 +69,13 @@
 
 #if SHERPA_ONNX_ENABLE_QNN
 #include "sherpa-onnx/csrc/qnn/offline-paraformer-model-qnn.h"
+#include "sherpa-onnx/csrc/qnn/offline-recognizer-parakeet-ctc-qnn-impl.h"
+#include "sherpa-onnx/csrc/qnn/offline-recognizer-parakeet-tdt-qnn-impl.h"
+#include "sherpa-onnx/csrc/qnn/offline-recognizer-transducer-qnn-impl.h"
 #include "sherpa-onnx/csrc/qnn/offline-recognizer-zipformer-ctc-qnn-impl.h"
 #include "sherpa-onnx/csrc/qnn/offline-sense-voice-model-qnn.h"
+#include "sherpa-onnx/csrc/qnn/offline-whisper-model-qnn.h"
+#include "sherpa-onnx/csrc/qnn/offline-recognizer-moonshine-qnn-impl.h"
 #endif
 
 namespace sherpa_onnx {
@@ -184,6 +195,11 @@ std::unique_ptr<OfflineRecognizerImpl> OfflineRecognizerImpl::Create(
       return std::make_unique<
           OfflineRecognizerSenseVoiceTplImpl<OfflineSenseVoiceModelQnn>>(
           config);
+    } else if (IsQnnTransducerArtifact(config.model_config.transducer) &&
+               config.model_config.model_type == "nemo_transducer") {
+      return std::make_unique<OfflineRecognizerParakeetTdtQnnImpl>(config);
+    } else if (IsQnnTransducerArtifact(config.model_config.transducer)) {
+      return std::make_unique<OfflineRecognizerTransducerQnnImpl>(config);
     } else if (!config.model_config.zipformer_ctc.model.empty() ||
                !config.model_config.zipformer_ctc.qnn_config.context_binary
                     .empty()) {
@@ -194,10 +210,24 @@ std::unique_ptr<OfflineRecognizerImpl> OfflineRecognizerImpl::Create(
       return std::make_unique<
           OfflineRecognizerParaformerTplImpl<OfflineParaformerModelQnn>>(
           config);
+    } else if (!config.model_config.nemo_ctc.model.empty() ||
+               !config.model_config.nemo_ctc.qnn_config.context_binary
+                    .empty()) {
+      return std::make_unique<OfflineRecognizerParakeetCtcQnnImpl>(config);
+    } else if (!config.model_config.whisper.encoder.empty() ||
+               !config.model_config.whisper.qnn_config.context_binary.empty()) {
+      return std::make_unique<
+          OfflineRecognizerWhisperTplImpl<OfflineWhisperModelQnn>>(config);
+    } else if (!config.model_config.moonshine.encoder.empty() ||
+               !config.model_config.moonshine.decoder.empty() ||
+               !config.model_config.moonshine.qnn_config.context_binary
+                    .empty()) {
+      return std::make_unique<OfflineRecognizerMoonshineQnnImpl>(config);
     } else {
       SHERPA_ONNX_LOGE(
-          "Only SenseVoice, Paraformer, and Zipformer CTC models are currently "
-          "supported by QNN for non-streaming ASR.");
+          "Only SenseVoice, Paraformer, Zipformer transducer, Zipformer CTC, "
+          "NeMo CTC (Parakeet), Parakeet TDT, Whisper, and Moonshine models "
+          "are currently supported by QNN for non-streaming ASR.");
       SHERPA_ONNX_EXIT(-1);
       return nullptr;
     }
@@ -211,12 +241,20 @@ std::unique_ptr<OfflineRecognizerImpl> OfflineRecognizerImpl::Create(
 #endif
   }
 
+  if (!config.model_config.kaldi.model_dir.empty()) {
+    return std::make_unique<OfflineRecognizerKaldiImpl>(config);
+  }
+
   if (!config.model_config.sense_voice.model.empty()) {
     return std::make_unique<OfflineRecognizerSenseVoiceImpl>(config);
   }
 
   if (!config.model_config.funasr_nano.encoder_adaptor.empty()) {
     return std::make_unique<OfflineRecognizerFunASRNanoImpl>(config);
+  }
+
+  if (!config.model_config.qwen3_asr.conv_frontend.empty()) {
+    return std::make_unique<OfflineRecognizerQwen3ASRImpl>(config);
   }
 
   if (!config.model_config.paraformer.model.empty()) {
@@ -230,12 +268,17 @@ std::unique_ptr<OfflineRecognizerImpl> OfflineRecognizerImpl::Create(
       !config.model_config.omnilingual.model.empty() ||
       !config.model_config.medasr.model.empty() ||
       !config.model_config.fire_red_asr_ctc.model.empty() ||
+      !config.model_config.w2v_bert_ctc.model.empty() ||
       !config.model_config.dolphin.model.empty()) {
     return std::make_unique<OfflineRecognizerCtcImpl>(config);
   }
 
   if (!config.model_config.whisper.encoder.empty()) {
     return std::make_unique<OfflineRecognizerWhisperImpl>(config);
+  }
+
+  if (!config.model_config.cohere_transcribe.encoder.empty()) {
+    return std::make_unique<OfflineRecognizerCohereTranscribeImpl>(config);
   }
 
   if (!config.model_config.fire_red_asr.encoder.empty()) {
@@ -282,11 +325,9 @@ std::unique_ptr<OfflineRecognizerImpl> OfflineRecognizerImpl::Create(
     }
   }
 
-  Ort::Env env(ORT_LOGGING_LEVEL_ERROR);
+  Ort::Env env = ORT_LOGGING_LEVEL_ERROR;
 
-  Ort::SessionOptions sess_opts;
-  sess_opts.SetIntraOpNumThreads(1);
-  sess_opts.SetInterOpNumThreads(1);
+  Ort::SessionOptions sess_opts = GetProbeSessionOptions();
 
   std::string model_filename;
   if (!config.model_config.transducer.encoder_filename.empty()) {
@@ -310,10 +351,8 @@ std::unique_ptr<OfflineRecognizerImpl> OfflineRecognizerImpl::Create(
     SHERPA_ONNX_EXIT(-1);
   }
 
-  auto buf = ReadFile(model_filename);
-
-  auto encoder_sess =
-      std::make_unique<Ort::Session>(env, buf.data(), buf.size(), sess_opts);
+  auto encoder_sess = std::make_unique<Ort::Session>(
+      env, SHERPA_ONNX_TO_ORT_PATH(model_filename), sess_opts);
 
   Ort::ModelMetadata meta_data = encoder_sess->GetModelMetadata();
 
@@ -364,7 +403,7 @@ std::unique_ptr<OfflineRecognizerImpl> OfflineRecognizerImpl::Create(
   }
 
   if (model_type == "conformer" || model_type == "zipformer" ||
-      model_type == "zipformer2") {
+      model_type == "zipformer2" || model_type == "zapformer") {
     return std::make_unique<OfflineRecognizerTransducerImpl>(config);
   }
 
@@ -412,6 +451,15 @@ std::unique_ptr<OfflineRecognizerImpl> OfflineRecognizerImpl::Create(
 template <typename Manager>
 std::unique_ptr<OfflineRecognizerImpl> OfflineRecognizerImpl::Create(
     Manager *mgr, const OfflineRecognizerConfig &config) {
+  if (!config.model_config.kaldi.model_dir.empty()) {
+    SHERPA_ONNX_LOGE(
+        "Kaldi models are read from a directory on the file system and "
+        "cannot be loaded through an asset manager. Please copy the model "
+        "directory to the file system and pass its path without an asset "
+        "manager.");
+    return nullptr;
+  }
+
   if (config.model_config.provider == "rknn") {
 #if SHERPA_ONNX_ENABLE_RKNN
     if (!config.model_config.sense_voice.model.empty()) {
@@ -527,6 +575,13 @@ std::unique_ptr<OfflineRecognizerImpl> OfflineRecognizerImpl::Create(
       return std::make_unique<
           OfflineRecognizerSenseVoiceTplImpl<OfflineSenseVoiceModelQnn>>(
           mgr, config);
+    } else if (IsQnnTransducerArtifact(config.model_config.transducer)) {
+      SHERPA_ONNX_LOGE(
+          "QNN Zipformer transducer does not support loading from asset "
+          "manager. Please copy model files to writable storage and use file "
+          "paths.");
+      SHERPA_ONNX_EXIT(-1);
+      return nullptr;
     } else if (!config.model_config.zipformer_ctc.model.empty() ||
                !config.model_config.zipformer_ctc.qnn_config.context_binary
                     .empty()) {
@@ -538,10 +593,23 @@ std::unique_ptr<OfflineRecognizerImpl> OfflineRecognizerImpl::Create(
       return std::make_unique<
           OfflineRecognizerParaformerTplImpl<OfflineParaformerModelQnn>>(
           mgr, config);
+    } else if (!config.model_config.nemo_ctc.model.empty() ||
+               !config.model_config.nemo_ctc.qnn_config.context_binary
+                    .empty()) {
+      return std::make_unique<OfflineRecognizerParakeetCtcQnnImpl>(mgr, config);
+    } else if (!config.model_config.whisper.encoder.empty() ||
+               !config.model_config.whisper.qnn_config.context_binary.empty()) {
+      return std::make_unique<
+          OfflineRecognizerWhisperTplImpl<OfflineWhisperModelQnn>>(mgr, config);
+    } else if (!config.model_config.moonshine.encoder.empty() ||
+               !config.model_config.moonshine.qnn_config.context_binary
+                    .empty()) {
+      return std::make_unique<OfflineRecognizerMoonshineQnnImpl>(mgr, config);
     } else {
       SHERPA_ONNX_LOGE(
-          "Only SenseVoice, Paraformer, and Zipformer CTC models are currently "
-          "supported by QNN for non-streaming ASR.");
+          "Only SenseVoice, Paraformer, Zipformer transducer, Zipformer CTC, "
+          "NeMo CTC (Parakeet), Parakeet TDT, Whisper, and Moonshine models "
+          "are currently supported by QNN for non-streaming ASR.");
       SHERPA_ONNX_EXIT(-1);
       return nullptr;
     }
@@ -574,12 +642,17 @@ std::unique_ptr<OfflineRecognizerImpl> OfflineRecognizerImpl::Create(
       !config.model_config.omnilingual.model.empty() ||
       !config.model_config.medasr.model.empty() ||
       !config.model_config.fire_red_asr_ctc.model.empty() ||
+      !config.model_config.w2v_bert_ctc.model.empty() ||
       !config.model_config.dolphin.model.empty()) {
     return std::make_unique<OfflineRecognizerCtcImpl>(mgr, config);
   }
 
   if (!config.model_config.whisper.encoder.empty()) {
     return std::make_unique<OfflineRecognizerWhisperImpl>(mgr, config);
+  }
+
+  if (!config.model_config.cohere_transcribe.encoder.empty()) {
+    return std::make_unique<OfflineRecognizerCohereTranscribeImpl>(mgr, config);
   }
 
   if (!config.model_config.fire_red_asr.encoder.empty()) {
@@ -596,6 +669,10 @@ std::unique_ptr<OfflineRecognizerImpl> OfflineRecognizerImpl::Create(
 
   if (!config.model_config.canary.encoder.empty()) {
     return std::make_unique<OfflineRecognizerCanaryImpl>(mgr, config);
+  }
+
+  if (!config.model_config.qwen3_asr.conv_frontend.empty()) {
+    return std::make_unique<OfflineRecognizerQwen3ASRImpl>(mgr, config);
   }
 
   // TODO(fangjun): Refactor it. We only need to use model type for the
@@ -625,11 +702,9 @@ std::unique_ptr<OfflineRecognizerImpl> OfflineRecognizerImpl::Create(
     }
   }
 
-  Ort::Env env(ORT_LOGGING_LEVEL_ERROR);
+  Ort::Env env = ORT_LOGGING_LEVEL_ERROR;
 
-  Ort::SessionOptions sess_opts;
-  sess_opts.SetIntraOpNumThreads(1);
-  sess_opts.SetInterOpNumThreads(1);
+  Ort::SessionOptions sess_opts = GetProbeSessionOptions();
 
   std::string model_filename;
   if (!config.model_config.transducer.encoder_filename.empty()) {
@@ -707,7 +782,7 @@ std::unique_ptr<OfflineRecognizerImpl> OfflineRecognizerImpl::Create(
   }
 
   if (model_type == "conformer" || model_type == "zipformer" ||
-      model_type == "zipformer2") {
+      model_type == "zipformer2" || model_type == "zapformer") {
     return std::make_unique<OfflineRecognizerTransducerImpl>(mgr, config);
   }
 
@@ -835,19 +910,11 @@ OfflineRecognizerImpl::OfflineRecognizerImpl(
 
       auto buf = ReadFile(mgr, f);
 
-      std::unique_ptr<std::istream> s(
-          new std::istringstream(std::string(buf.data(), buf.size())));
-
-      std::unique_ptr<fst::FarReader<fst::StdArc>> reader(
-          fst::FarReader<fst::StdArc>::Open(std::move(s)));
-
-      for (; !reader->Done(); reader->Next()) {
-        std::unique_ptr<fst::StdConstFst> r(
-            fst::CastOrConvertToConstFst(reader->GetFst()->Copy()));
-
+      auto fsts = ReadFstsFromFar(buf);
+      for (auto &r : fsts) {
         itn_list_.push_back(
             std::make_unique<kaldifst::TextNormalizer>(std::move(r)));
-      }  // for (; !reader->Done(); reader->Next())
+      }
     }  // for (const auto &f : files)
   }  // if (!config.rule_fars.empty())
 

@@ -1,6 +1,8 @@
 package com.k2fsa.sherpa.onnx
 
 import android.Manifest
+import android.content.Context
+import android.content.res.AssetManager
 import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
@@ -14,8 +16,34 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import java.io.File
 import java.io.FileOutputStream
-import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import kotlin.concurrent.thread
+
+private fun copyModelDirectory(context: Context, assetPath: String): String {
+    val destination = File(context.filesDir, assetPath)
+    fun copy(path: String, target: File) {
+        val children = context.assets.list(path) ?: error("Cannot list asset: $path")
+        if (children.isNotEmpty()) {
+            check(target.isDirectory || target.mkdirs()) { "Cannot create $target" }
+            for (child in children) {
+                copy("$path/$child", File(target, child))
+            }
+        } else {
+            context.assets.open(path).use { input ->
+                target.outputStream().use { output -> input.copyTo(output) }
+            }
+        }
+    }
+    // Copy on initialization so app updates cannot reuse stale model files.
+    if (destination.exists()) {
+        check(destination.deleteRecursively()) { "Cannot remove $destination" }
+    }
+    check(destination.parentFile!!.isDirectory || destination.parentFile!!.mkdirs())
+    copy(assetPath, destination)
+    return destination.absolutePath
+}
+
 
 private const val TAG = "sherpa-onnx"
 private const val REQUEST_RECORD_AUDIO_PERMISSION = 200
@@ -23,6 +51,54 @@ private const val REQUEST_RECORD_AUDIO_PERMISSION = 200
 // To enable microphone in android emulator, use
 //
 // adb emu avd hostmicon
+
+private fun assetExists(assetManager: AssetManager, path: String): Boolean {
+    val dir = path.substringBeforeLast('/', "")
+    val fileName = path.substringAfterLast('/')
+
+    val files = assetManager.list(dir) ?: return false
+    return files.contains(fileName)
+}
+
+private fun copyAssetToInternalStorage(path: String, context: Context): String {
+    val targetRoot = context.filesDir
+    val outFile = File(targetRoot, path)
+
+    if (!assetExists(context.assets, path = path)) {
+        outFile.parentFile?.mkdirs()
+        Log.i(TAG, "$path does not exist, return ${outFile.absolutePath}")
+        return outFile.absolutePath
+    }
+
+    if (outFile.exists()) {
+        val assetSize = context.assets.open(path).use { it.available() }
+        if (outFile.length() == assetSize.toLong()) {
+            Log.i(TAG, "$targetRoot/$path already exists, skip copying, return $targetRoot/$path")
+            return outFile.absolutePath
+        }
+    }
+
+    outFile.parentFile?.mkdirs()
+
+    context.assets.open(path).use { input: InputStream ->
+        FileOutputStream(outFile).use { output: OutputStream ->
+            input.copyTo(output)
+        }
+    }
+    Log.i(TAG, "Copied $path to $targetRoot/$path")
+
+    return outFile.absolutePath
+}
+
+private fun copyAssetListToInternalStorage(paths: String, context: Context): String {
+    if (paths.isBlank()) return paths
+
+    return paths.split(",")
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .map { copyAssetToInternalStorage(it, context) }
+        .joinToString(",")
+}
 
 class MainActivity : AppCompatActivity() {
     private val permissions: Array<String> = arrayOf(Manifest.permission.RECORD_AUDIO)
@@ -131,7 +207,7 @@ class MainActivity : AppCompatActivity() {
                 val isEndpoint = recognizer.isEndpoint(stream)
                 var text = recognizer.getResult(stream).text
 
-                // For streaming parformer, we need to manually add some
+                // For streaming paraformer, we need to manually add some
                 // paddings so that it has enough right context to
                 // recognize the last word of this segment
                 if (isEndpoint && recognizer.config.modelConfig.paraformer.encoder.isNotBlank()) {
@@ -232,8 +308,60 @@ class MainActivity : AppCompatActivity() {
             config.hr = hr
         }
 
+        var assetManager: AssetManager? = application.assets
+        if (config.modelConfig.provider == "qnn") {
+            Log.i(TAG, "nativelibdir: ${applicationInfo.nativeLibraryDir}")
+            OnlineRecognizer.prependAdspLibraryPath(applicationInfo.nativeLibraryDir)
+
+            val transducer = config.modelConfig.transducer
+            val qnnConfig = transducer.qnnConfig
+
+            if (qnnConfig.backendLib.isEmpty()) {
+                throw IllegalArgumentException("You should provide libQnnHtp.so for qnn")
+            }
+
+            config.modelConfig.tokens =
+                copyAssetToInternalStorage(config.modelConfig.tokens, this)
+
+            if (transducer.encoder.isNotEmpty()) {
+                transducer.encoder =
+                    copyAssetToInternalStorage(transducer.encoder, this)
+            }
+
+            if (transducer.decoder.isNotEmpty()) {
+                transducer.decoder =
+                    copyAssetToInternalStorage(transducer.decoder, this)
+            }
+
+            if (transducer.joiner.isNotEmpty()) {
+                transducer.joiner =
+                    copyAssetToInternalStorage(transducer.joiner, this)
+            }
+
+            if (qnnConfig.contextBinary.isNotEmpty()) {
+                qnnConfig.contextBinary =
+                    copyAssetListToInternalStorage(qnnConfig.contextBinary, this)
+            }
+
+            if (config.hr.lexicon.isNotEmpty()) {
+                config.hr.lexicon = copyAssetToInternalStorage(config.hr.lexicon, this)
+            }
+
+            if (config.hr.ruleFsts.isNotEmpty()) {
+                config.hr.ruleFsts = copyAssetToInternalStorage(config.hr.ruleFsts, this)
+            }
+
+            assetManager = null
+        }
+
+        if (config.modelConfig.kaldi.modelDir.isNotEmpty()) {
+            config.modelConfig.kaldi.modelDir =
+                copyModelDirectory(this, config.modelConfig.kaldi.modelDir)
+            assetManager = null
+        }
+
         recognizer = OnlineRecognizer(
-            assetManager = application.assets,
+            assetManager = assetManager,
             config = config,
         )
     }

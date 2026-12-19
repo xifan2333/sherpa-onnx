@@ -24,9 +24,12 @@
 #include "sherpa-onnx/csrc/online-conformer-transducer-model.h"
 #include "sherpa-onnx/csrc/online-ebranchformer-transducer-model.h"
 #include "sherpa-onnx/csrc/online-lstm-transducer-model.h"
+#include "sherpa-onnx/csrc/online-zapformer-transducer-model.h"
 #include "sherpa-onnx/csrc/online-zipformer-transducer-model.h"
 #include "sherpa-onnx/csrc/online-zipformer2-transducer-model.h"
 #include "sherpa-onnx/csrc/onnx-utils.h"
+#include "sherpa-onnx/csrc/session.h"
+#include "sherpa-onnx/csrc/text-utils.h"
 
 namespace {
 
@@ -36,6 +39,7 @@ enum class ModelType : std::uint8_t {
   kLstm,
   kZipformer,
   kZipformer2,
+  kZapformer,
   kUnknown,
 };
 
@@ -43,12 +47,58 @@ enum class ModelType : std::uint8_t {
 
 namespace sherpa_onnx {
 
+static ModelType GetModelType(const std::string &model_path, bool debug) {
+  Ort::Env env = ORT_LOGGING_LEVEL_ERROR;
+  Ort::SessionOptions sess_opts = GetProbeSessionOptions();
+
+  auto sess = std::make_unique<Ort::Session>(
+      env, SHERPA_ONNX_TO_ORT_PATH(model_path), sess_opts);
+
+
+  Ort::ModelMetadata meta_data = sess->GetModelMetadata();
+  if (debug) {
+    std::ostringstream os;
+    PrintModelMetadata(os, meta_data);
+#if __OHOS__
+    SHERPA_ONNX_LOGE("%{public}s", os.str().c_str());
+#else
+    SHERPA_ONNX_LOGE("%s", os.str().c_str());
+#endif
+  }
+
+  Ort::AllocatorWithDefaultOptions allocator;
+  auto model_type =
+      LookupCustomModelMetaData(meta_data, "model_type", allocator);
+  if (model_type.empty()) {
+    SHERPA_ONNX_LOGE(
+        "No model_type in the metadata!\n"
+        "Please make sure you are using the latest export-onnx.py from icefall "
+        "to export your transducer models");
+    return ModelType::kUnknown;
+  }
+
+  if (model_type == "conformer") {
+    return ModelType::kConformer;
+  } else if (model_type == "ebranchformer") {
+    return ModelType::kEbranchformer;
+  } else if (model_type == "lstm") {
+    return ModelType::kLstm;
+  } else if (model_type == "zipformer") {
+    return ModelType::kZipformer;
+  } else if (model_type == "zipformer2") {
+    return ModelType::kZipformer2;
+  } else if (model_type == "zapformer") {
+    return ModelType::kZapformer;
+  } else {
+    SHERPA_ONNX_LOGE("Unsupported model_type: %s", model_type.c_str());
+    return ModelType::kUnknown;
+  }
+}
+
 static ModelType GetModelType(char *model_data, size_t model_data_length,
                               bool debug) {
-  Ort::Env env(ORT_LOGGING_LEVEL_ERROR);
-  Ort::SessionOptions sess_opts;
-  sess_opts.SetIntraOpNumThreads(1);
-  sess_opts.SetInterOpNumThreads(1);
+  Ort::Env env = ORT_LOGGING_LEVEL_ERROR;
+  Ort::SessionOptions sess_opts = GetProbeSessionOptions();
 
   auto sess = std::make_unique<Ort::Session>(env, model_data, model_data_length,
                                              sess_opts);
@@ -85,6 +135,8 @@ static ModelType GetModelType(char *model_data, size_t model_data_length,
     return ModelType::kZipformer;
   } else if (model_type == "zipformer2") {
     return ModelType::kZipformer2;
+  } else if (model_type == "zapformer") {
+    return ModelType::kZapformer;
   } else {
     SHERPA_ONNX_LOGE("Unsupported model_type: %s", model_type.c_str());
     return ModelType::kUnknown;
@@ -105,6 +157,8 @@ std::unique_ptr<OnlineTransducerModel> OnlineTransducerModel::Create(
       return std::make_unique<OnlineZipformerTransducerModel>(config);
     } else if (model_type == "zipformer2") {
       return std::make_unique<OnlineZipformer2TransducerModel>(config);
+    } else if (model_type == "zapformer") {
+      return std::make_unique<OnlineZapformerTransducerModel>(config);
     } else {
       SHERPA_ONNX_LOGE(
           "Invalid model_type: %s. Trying to load the model to get its type",
@@ -114,9 +168,7 @@ std::unique_ptr<OnlineTransducerModel> OnlineTransducerModel::Create(
   ModelType model_type = ModelType::kUnknown;
 
   {
-    auto buffer = ReadFile(config.transducer.encoder);
-
-    model_type = GetModelType(buffer.data(), buffer.size(), config.debug);
+    model_type = GetModelType(config.transducer.encoder, config.debug);
   }
 
   switch (model_type) {
@@ -130,6 +182,8 @@ std::unique_ptr<OnlineTransducerModel> OnlineTransducerModel::Create(
       return std::make_unique<OnlineZipformerTransducerModel>(config);
     case ModelType::kZipformer2:
       return std::make_unique<OnlineZipformer2TransducerModel>(config);
+    case ModelType::kZapformer:
+      return std::make_unique<OnlineZapformerTransducerModel>(config);
     case ModelType::kUnknown:
       SHERPA_ONNX_LOGE("Unknown model type in online transducer!");
       return nullptr;
@@ -188,6 +242,8 @@ std::unique_ptr<OnlineTransducerModel> OnlineTransducerModel::Create(
       return std::make_unique<OnlineZipformerTransducerModel>(mgr, config);
     } else if (model_type == "zipformer2") {
       return std::make_unique<OnlineZipformer2TransducerModel>(mgr, config);
+    } else if (model_type == "zapformer") {
+      return std::make_unique<OnlineZapformerTransducerModel>(mgr, config);
     } else {
       SHERPA_ONNX_LOGE(
           "Invalid model_type: %s. Trying to load the model to get its type",
@@ -209,6 +265,8 @@ std::unique_ptr<OnlineTransducerModel> OnlineTransducerModel::Create(
       return std::make_unique<OnlineZipformerTransducerModel>(mgr, config);
     case ModelType::kZipformer2:
       return std::make_unique<OnlineZipformer2TransducerModel>(mgr, config);
+    case ModelType::kZapformer:
+      return std::make_unique<OnlineZapformerTransducerModel>(mgr, config);
     case ModelType::kUnknown:
       SHERPA_ONNX_LOGE("Unknown model type in online transducer!");
       return nullptr;

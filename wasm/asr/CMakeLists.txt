@@ -21,9 +21,13 @@ set(exported_functions
   SherpaOnnxGetOnlineStreamResultAsJson
   SherpaOnnxIsOnlineStreamReady
   SherpaOnnxOnlineStreamAcceptWaveform
+  SherpaOnnxOnlineStreamGetOption
   SherpaOnnxOnlineStreamInputFinished
   SherpaOnnxOnlineStreamIsEndpoint
   SherpaOnnxOnlineStreamReset
+  SherpaOnnxOnlineStreamSetOption
+  SherpaOnnxOfflineStreamGetOption
+  SherpaOnnxOfflineStreamSetOption
   #
 )
 set(mangled_exported_functions)
@@ -59,6 +63,7 @@ install(
     "$<TARGET_FILE_DIR:sherpa-onnx-wasm-main-asr>/sherpa-onnx-wasm-main-asr.js"
     "index.html"
     "sherpa-onnx-asr.js"
+    "${CMAKE_SOURCE_DIR}/wasm/nodejs/sherpa-onnx-online-stream.js"
     "app-asr.js"
     "$<TARGET_FILE_DIR:sherpa-onnx-wasm-main-asr>/sherpa-onnx-wasm-main-asr.wasm"
     "$<TARGET_FILE_DIR:sherpa-onnx-wasm-main-asr>/sherpa-onnx-wasm-main-asr.data"

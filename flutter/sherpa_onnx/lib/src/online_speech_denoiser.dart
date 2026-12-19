@@ -5,40 +5,18 @@ import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
 
 import './offline_speech_denoiser.dart';
+import './online_speech_denoiser_config.dart';
 import './sherpa_onnx_bindings.dart';
 
-class OnlineSpeechDenoiserConfig {
-  const OnlineSpeechDenoiserConfig({
-    this.model = const OfflineSpeechDenoiserModelConfig(),
-  });
+export './online_speech_denoiser_config.dart';
 
-  factory OnlineSpeechDenoiserConfig.fromJson(Map<String, dynamic> json) {
-    return OnlineSpeechDenoiserConfig(
-      model: json['model'] != null
-          ? OfflineSpeechDenoiserModelConfig.fromJson(
-              json['model'] as Map<String, dynamic>,
-            )
-          : const OfflineSpeechDenoiserModelConfig(),
-    );
-  }
-
-  @override
-  String toString() {
-    return 'OnlineSpeechDenoiserConfig(model: $model)';
-  }
-
-  Map<String, dynamic> toJson() => {
-        'model': model.toJson(),
-      };
-
-  final OfflineSpeechDenoiserModelConfig model;
-}
-
+/// Streaming speech denoiser.
 class OnlineSpeechDenoiser {
   OnlineSpeechDenoiser.fromPtr({required this.ptr, required this.config});
 
   OnlineSpeechDenoiser._({required this.ptr, required this.config});
 
+  /// Create a streaming denoiser from [config].
   factory OnlineSpeechDenoiser(OnlineSpeechDenoiserConfig config) {
     if (SherpaOnnxBindings.sherpaOnnxCreateOnlineSpeechDenoiser == null) {
       throw Exception('Please initialize sherpa-onnx first');
@@ -47,6 +25,12 @@ class OnlineSpeechDenoiser {
     final c = calloc<SherpaOnnxOnlineSpeechDenoiserConfig>();
     c.ref.model.gtcrn.model = config.model.gtcrn.model.toNativeUtf8();
     c.ref.model.dpdfnet.model = config.model.dpdfnet.model.toNativeUtf8();
+    c.ref.model.voxlock.enrollModel =
+        config.model.voxlock.enrollModel.toNativeUtf8();
+    c.ref.model.voxlock.chunkModel =
+        config.model.voxlock.chunkModel.toNativeUtf8();
+    c.ref.model.voxlock.voiceSample =
+        config.model.voxlock.voiceSample.toNativeUtf8();
     c.ref.model.numThreads = config.model.numThreads;
     c.ref.model.debug = config.model.debug ? 1 : 0;
     c.ref.model.provider = config.model.provider.toNativeUtf8();
@@ -58,6 +42,9 @@ class OnlineSpeechDenoiser {
     calloc.free(c.ref.model.provider);
     calloc.free(c.ref.model.gtcrn.model);
     calloc.free(c.ref.model.dpdfnet.model);
+    calloc.free(c.ref.model.voxlock.enrollModel);
+    calloc.free(c.ref.model.voxlock.chunkModel);
+    calloc.free(c.ref.model.voxlock.voiceSample);
     calloc.free(c);
 
     if (ptr == nullptr) {
@@ -69,6 +56,7 @@ class OnlineSpeechDenoiser {
     return OnlineSpeechDenoiser._(ptr: ptr, config: config);
   }
 
+  /// Release the native denoiser.
   void free() {
     if (SherpaOnnxBindings.sherpaOnnxDestroyOnlineSpeechDenoiser == null) {
       throw Exception('Please initialize sherpa-onnx first');
@@ -82,6 +70,7 @@ class OnlineSpeechDenoiser {
     ptr = nullptr;
   }
 
+  /// Denoise one input chunk.
   DenoisedAudio run({required Float32List samples, required int sampleRate}) {
     if (SherpaOnnxBindings.sherpaOnnxOnlineSpeechDenoiserRun == null) {
       throw Exception('Please initialize sherpa-onnx first');
@@ -123,6 +112,7 @@ class OnlineSpeechDenoiser {
     return DenoisedAudio(samples: newSamples, sampleRate: sampleRateOut);
   }
 
+  /// Flush buffered output after the final chunk.
   DenoisedAudio flush() {
     if (SherpaOnnxBindings.sherpaOnnxOnlineSpeechDenoiserFlush == null) {
       throw Exception('Please initialize sherpa-onnx first');
@@ -152,6 +142,7 @@ class OnlineSpeechDenoiser {
     return DenoisedAudio(samples: newSamples, sampleRate: sampleRateOut);
   }
 
+  /// Reset the streaming state.
   void reset() {
     if (SherpaOnnxBindings.sherpaOnnxOnlineSpeechDenoiserReset == null) {
       throw Exception('Please initialize sherpa-onnx first');
@@ -164,6 +155,7 @@ class OnlineSpeechDenoiser {
     SherpaOnnxBindings.sherpaOnnxOnlineSpeechDenoiserReset?.call(ptr);
   }
 
+  /// Return the expected sample rate for this denoiser.
   int get sampleRate {
     if (SherpaOnnxBindings.sherpaOnnxOnlineSpeechDenoiserGetSampleRate ==
         null) {
@@ -180,6 +172,7 @@ class OnlineSpeechDenoiser {
         0;
   }
 
+  /// Return the preferred frame shift in samples.
   int get frameShiftInSamples {
     if (SherpaOnnxBindings.sherpaOnnxOnlineSpeechDenoiserGetFrameShiftInSamples ==
         null) {

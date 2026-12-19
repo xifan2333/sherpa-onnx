@@ -10,8 +10,39 @@
 
 #include "sherpa-onnx/csrc/file-utils.h"
 #include "sherpa-onnx/csrc/macros.h"
+#include "sherpa-onnx/csrc/text-utils.h"
 
 namespace sherpa_onnx {
+
+static bool IsQnnModelLibFile(const std::string &filename) {
+  return EndsWith(filename, ".so");
+}
+
+static bool IsQnnWhisperArtifact(const OfflineWhisperModelConfig &config) {
+  return IsQnnModelLibFile(config.encoder) ||
+         IsQnnModelLibFile(config.decoder) ||
+         !config.qnn_config.context_binary.empty();
+}
+
+static bool ValidateQnnContextBinaries(const std::string &context_binary,
+                                       std::vector<std::string> &filenames) {
+  filenames.clear();
+
+  if (context_binary.empty()) {
+    return true;
+  }
+
+  SplitStringToVector(context_binary, ",", true, &filenames);
+  if (filenames.size() != 2) {
+    SHERPA_ONNX_LOGE(
+        "For offline whisper with QNN, you should provide 2 context "
+        "binaries separated by commas (encoder,decoder). Given '%s'",
+        context_binary.c_str());
+    return false;
+  }
+
+  return true;
+}
 
 void OfflineWhisperModelConfig::Register(ParseOptions *po) {
   po->Register("whisper-encoder", &encoder,
@@ -59,41 +90,126 @@ void OfflineWhisperModelConfig::Register(ParseOptions *po) {
       "--whisper-enable-token-timestamps for both segment-level and "
       "token-level "
       "timestamps. Default: false.");
+
+  std::string prefix = "whisper";
+  ParseOptions p(prefix, po);
+  qnn_config.Register(&p);
 }
 
-bool OfflineWhisperModelConfig::Validate() const {
-  if (encoder.empty()) {
+// 'exists' resolves a path either against the file system or against a
+// resource manager. 'validate_qnn' validates the QNN config.
+template <typename Exists, typename ValidateQnn>
+static bool ValidateOfflineWhisperModelConfig(
+    const OfflineWhisperModelConfig &config, const Exists &exists,
+    const ValidateQnn &validate_qnn) {
+  bool uses_qnn = IsQnnWhisperArtifact(config);
+
+  if (uses_qnn) {
+    std::vector<std::string> context_binaries;
+    if (!ValidateQnnContextBinaries(config.qnn_config.context_binary,
+                                    context_binaries)) {
+      return false;
+    }
+
+    bool need_model_libs = context_binaries.empty();
+    for (const auto &name : context_binaries) {
+      if (!FileExists(name)) {
+        need_model_libs = true;
+        break;
+      }
+    }
+
+    if (need_model_libs) {
+      if (!EndsWith(config.encoder, ".so") ||
+          !EndsWith(config.decoder, ".so")) {
+        SHERPA_ONNX_LOGE(
+            "For offline whisper with QNN, encoder/decoder should be "
+            "*.so when context binaries are missing. Given encoder: '%s', "
+            "decoder: '%s'",
+            config.encoder.c_str(), config.decoder.c_str());
+        return false;
+      }
+
+      if (!FileExists(config.encoder)) {
+        SHERPA_ONNX_LOGE("whisper encoder: '%s' does not exist",
+                         config.encoder.c_str());
+        return false;
+      }
+
+      if (!FileExists(config.decoder)) {
+        SHERPA_ONNX_LOGE("whisper decoder: '%s' does not exist",
+                         config.decoder.c_str());
+        return false;
+      }
+    }
+
+    for (const auto &name : context_binaries) {
+      if (FileExists(name) && !EndsWith(name, ".bin")) {
+        SHERPA_ONNX_LOGE("QNN context binary should end with .bin. Given '%s'",
+                         name.c_str());
+        return false;
+      }
+    }
+
+    return validate_qnn();
+  }
+
+  if (config.encoder.empty()) {
     SHERPA_ONNX_LOGE("Please provide --whisper-encoder");
     return false;
   }
 
-  if (!FileExists(encoder)) {
-    SHERPA_ONNX_LOGE("whisper encoder file '%s' does not exist",
-                     encoder.c_str());
+  if (!exists(config.encoder)) {
+    SHERPA_ONNX_LOGE("whisper encoder: '%s' does not exist",
+                     config.encoder.c_str());
     return false;
   }
 
-  if (decoder.empty()) {
+  if (config.decoder.empty()) {
     SHERPA_ONNX_LOGE("Please provide --whisper-decoder");
     return false;
   }
 
-  if (!FileExists(decoder)) {
-    SHERPA_ONNX_LOGE("whisper decoder file '%s' does not exist",
-                     decoder.c_str());
+  if (!exists(config.decoder)) {
+    SHERPA_ONNX_LOGE("whisper decoder: '%s' does not exist",
+                     config.decoder.c_str());
     return false;
   }
 
-  if (task != "translate" && task != "transcribe") {
+  if (config.task != "translate" && config.task != "transcribe") {
     SHERPA_ONNX_LOGE(
         "--whisper-task supports only translate and transcribe. Given: %s",
-        task.c_str());
-
+        config.task.c_str());
     return false;
   }
 
   return true;
 }
+
+bool OfflineWhisperModelConfig::Validate() const {
+  return ValidateOfflineWhisperModelConfig(
+      *this, [](const std::string &p) -> bool { return FileExists(p); },
+      [this]() -> bool { return qnn_config.Validate(); });
+}
+
+template <typename Manager>
+bool OfflineWhisperModelConfig::Validate(Manager *mgr) const {
+  return ValidateOfflineWhisperModelConfig(
+      *this, [mgr](const std::string &p) -> bool { return FileExists(mgr, p); },
+      // QNN models are not supported from a resource manager: their files
+      // are always read from the file system, so the QNN config is checked
+      // against the file system in both cases.
+      [this]() -> bool { return qnn_config.Validate(); });
+}
+
+#if __ANDROID_API__ >= 9
+template bool OfflineWhisperModelConfig::Validate(AAssetManager *mgr) const;
+#endif
+
+#if __OHOS__
+template bool OfflineWhisperModelConfig::Validate(
+    NativeResourceManager *mgr) const;
+#endif
 
 std::string OfflineWhisperModelConfig::ToString() const {
   std::ostringstream os;
@@ -107,7 +223,11 @@ std::string OfflineWhisperModelConfig::ToString() const {
   os << "enable_token_timestamps="
      << (enable_token_timestamps ? "True" : "False") << ", ";
   os << "enable_segment_timestamps="
-     << (enable_segment_timestamps ? "True" : "False") << ")";
+     << (enable_segment_timestamps ? "True" : "False") << ", ";
+  if (!qnn_config.backend_lib.empty()) {
+    os << "qnn_config=" << qnn_config.ToString() << ", ";
+  }
+  os << ")";
 
   return os.str();
 }
@@ -209,7 +329,7 @@ int32_t GetWhisperLanguageTokenId(const std::string &lang) {
   return (it != kLangToToken.end()) ? it->second : -1;
 }
 
-std::string GetWhisperLanguageCode(int32_t token_id) {
+const std::unordered_map<int32_t, std::string> &GetWhisperId2Lang() {
   static const std::unordered_map<int32_t, std::string> kTokenToLang = {
       {50276, "hi"},  {50297, "cy"}, {50328, "oc"}, {50326, "so"},
       {50265, "fr"},  {50304, "az"}, {50310, "eu"}, {50355, "ba"},
@@ -236,9 +356,13 @@ std::string GetWhisperLanguageCode(int32_t token_id) {
       {50352, "haw"}, {50338, "fo"}, {50316, "kk"}, {50322, "si"},
       {50331, "tg"},  {50289, "th"}, {50272, "ar"}, {50334, "am"},
       {50320, "mr"},  {50337, "uz"}, {50333, "gu"}};
+  return kTokenToLang;
+}
 
-  auto it = kTokenToLang.find(token_id);
-  return (it != kTokenToLang.end()) ? it->second : std::string{};
+std::string GetWhisperLanguageCode(int32_t token_id) {
+  const auto &id2lang = GetWhisperId2Lang();
+  auto it = id2lang.find(token_id);
+  return (it != id2lang.end()) ? it->second : std::string{};
 }
 
 const std::vector<int32_t> &GetAllWhisperLanguageTokenIds() {

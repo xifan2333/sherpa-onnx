@@ -41,13 +41,16 @@ include_directories(${node_addon_api_SOURCE_DIR})
 
 add_library(sherpa_onnx SHARED
   audio-tagging.cc
+  forced-alignment.cc
   keyword-spotting.cc
   non-streaming-asr.cc
   non-streaming-speaker-diarization.cc
   non-streaming-speech-denoiser.cc
   non-streaming-tts.cc
+  offline-punctuation.cc
+  offline-source-separation.cc
+  online-punctuation.cc
   streaming-speech-denoiser.cc
-  punctuation.cc
   sherpa-onnx-node-addon-api.cc
   speaker-identification.cc
   spoken-language-identification.cc
@@ -57,6 +60,7 @@ add_library(sherpa_onnx SHARED
   version.cc
   wave-reader.cc
   wave-writer.cc
+  resampler.cc
 )
 
 add_library(sherpa_onnx_c_api SHARED IMPORTED)

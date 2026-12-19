@@ -67,29 +67,37 @@ def main():
 
     config = sherpa_onnx.VadModelConfig()
     config.silero_vad.model = args.silero_vad_model
-    config.sample_rate = sample_rate
 
     vad = sherpa_onnx.VoiceActivityDetector(config, buffer_size_in_seconds=30)
+    vad_stream = vad.create_stream()
 
     print("Started! Please speak. Press Ctrl C to exit")
 
     printed = False
     k = 0
-    try:
-        while True:
-            samples = alsa.read(samples_per_read)  # a blocking read
 
-            vad.accept_waveform(samples)
+    stopped = False
+    while not stopped:
+        try:
+            samples = alsa.read(samples_per_read)
+            vad_stream.accept_waveform(sample_rate, samples)
+        except KeyboardInterrupt:
+            stopped = True
+            vad.flush(vad_stream)
 
-            if vad.is_speech_detected() and not printed:
-                print("Detected speech")
-                printed = True
+        # Process ready audio, or drain the segments finalized by flush().
+        while vad.is_ready(vad_stream) or not vad.empty(vad_stream):
+            if vad.is_ready(vad_stream):
+                vad.process(vad_stream)
+                detected = vad.is_speech_detected(vad_stream)
+                if detected and not printed:
+                    print("Detected speech")
+                printed = detected
 
-            if not vad.is_speech_detected():
-                printed = False
-
-            while not vad.empty():
-                samples = vad.front.samples
+            while not vad.empty(vad_stream):
+                segment = vad.front_of(vad_stream)
+                vad.pop(vad_stream)
+                samples = segment.samples
                 duration = len(samples) / sample_rate
                 filename = f"seg-{k}-{duration:.3f}-seconds.wav"
                 k += 1
@@ -97,10 +105,6 @@ def main():
                 print(f"Duration: {duration:.3f} seconds")
                 print(f"Saved to {filename}")
                 print("----------")
-
-                vad.pop()
-    except KeyboardInterrupt:
-        print("\nCaught Ctrl + C. Exit")
 
 
 if __name__ == "__main__":

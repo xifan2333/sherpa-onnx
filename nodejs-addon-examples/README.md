@@ -43,6 +43,61 @@ export LD_LIBRARY_PATH=$PWD/node_modules/.pnpm/sherpa-onnx-node@<REPLACE-THIS-WI
 
 The following tables list the examples in this folder.
 
+## Source separation
+
+|File| Description|
+|---|---|
+|[./test_offline_source_separation_spleeter.js](./test_offline_source_separation_spleeter.js)| Separate vocals and accompaniment with Spleeter.|
+|[./test_offline_source_separation_uvr.js](./test_offline_source_separation_uvr.js)| Separate vocals and accompaniment with UVR (MDX-Net).|
+
+Download the models and sample audio before running these examples:
+
+```bash
+curl -LO https://github.com/k2-fsa/sherpa-onnx/releases/download/source-separation-models/sherpa-onnx-spleeter-2stems-fp16.tar.bz2
+tar xjf sherpa-onnx-spleeter-2stems-fp16.tar.bz2
+curl -LO https://github.com/k2-fsa/sherpa-onnx/releases/download/source-separation-models/UVR-MDX-NET-Voc_FT.onnx
+curl -LO https://github.com/k2-fsa/sherpa-onnx/releases/download/source-separation-models/qi-feng-le-zh.wav
+node test_offline_source_separation_spleeter.js
+node test_offline_source_separation_uvr.js
+```
+
+The examples read the stereo test file with `readWaveMultiChannel` (`readWave`
+keeps only the first channel) and write each stem to a single wave file with
+`writeWaveMultiChannel`, e.g., `spleeter-vocals.wav` and
+`spleeter-non-vocals.wav`.
+
+`OfflineSourceSeparation.process({samples, sampleRate, enableExternalBuffer})`
+runs synchronously. `samples` is an array containing one or two `Float32Array`
+channels of equal, nonzero length. Mono input is duplicated to stereo
+internally by sherpa-onnx; you don't need to duplicate it yourself. The
+native engine resamples input to the model's output sample rate if needed.
+
+The result is `{stems, sampleRate}`. For the models above, `stems[0]` is vocals
+and `stems[1]` is accompaniment. Each stem is an array of separate stereo
+`Float32Array` channels. `separator.sampleRate` and `separator.numStems` expose
+the model's output sample rate and stem count.
+
+`enableExternalBuffer` defaults to `true`. Returned channels keep native audio
+alive independently of the separator and other channels. Set it to `false`
+for runtimes such as Electron that require JavaScript-owned buffers.
+
+To disable external buffers across the Node.js API, call
+`sherpaOnnx.setExternalBufferEnabled(false)` once after requiring the package.
+This setting applies to all supported APIs and defaults to `true`. Electron
+automatically uses copied buffers and warns once if external buffers are
+requested.
+
+For `UVR-MDX-NET-Voc_FT.onnx` in macOS Electron 43.4.1, also disable the ONNX
+Runtime CPU memory arena to avoid a native allocator trap. Create a provider
+configuration file, e.g., `cpu.config`, containing:
+
+```text
+EnableCpuMemArena=0
+```
+
+Set `model.provider` to `cpu:./cpu.config` when creating the separator, and
+use `enableExternalBuffer: false` when processing audio.
+
 ## Speech enhancement/denoising
 
 |File| Description|
@@ -51,6 +106,10 @@ The following tables list the examples in this folder.
 |[./test_offline_speech_enhancement_dpdfnet.js](./test_offline_speech_enhancement_dpdfnet.js)| It demonstrates how to use sherpa-onnx JavaScript API for speech enhancement with DPDFNet.|
 |[./test_online_speech_enhancement_gtcrn.js](./test_online_speech_enhancement_gtcrn.js)| It demonstrates how to use sherpa-onnx JavaScript API for online speech enhancement with GTCRN.|
 |[./test_online_speech_enhancement_dpdfnet.js](./test_online_speech_enhancement_dpdfnet.js)| It demonstrates how to use sherpa-onnx JavaScript API for online speech enhancement with DPDFNet.|
+|[./test_offline_speech_enhancement_voxlock.js](./test_offline_speech_enhancement_voxlock.js)| It demonstrates how to use sherpa-onnx JavaScript API for target-speaker voice isolation with VoxLock, without a voice sample.|
+|[./test_offline_speech_enhancement_voxlock_with_voice_sample.js](./test_offline_speech_enhancement_voxlock_with_voice_sample.js)| It demonstrates how to use sherpa-onnx JavaScript API for target-speaker voice isolation with VoxLock, with a voice sample.|
+|[./test_online_speech_enhancement_voxlock.js](./test_online_speech_enhancement_voxlock.js)| It demonstrates how to use sherpa-onnx JavaScript API for online target-speaker voice isolation with VoxLock, without a voice sample.|
+|[./test_online_speech_enhancement_voxlock_with_voice_sample.js](./test_online_speech_enhancement_voxlock_with_voice_sample.js)| It demonstrates how to use sherpa-onnx JavaScript API for online target-speaker voice isolation with VoxLock, with a voice sample.|
 
 ## Speaker diarization
 
@@ -69,13 +128,15 @@ The following tables list the examples in this folder.
 
 |File| Description|
 |---|---|
-|[./test_vad_microphone.js](./test_vad_microphone.js)| VAD with a microphone. It uses [silero-vad](https://github.com/snakers4/silero-vad)|
+|[./test_vad_microphone.js](./test_vad_microphone.js)| Silero VAD with a microphone using the per-input stream API|
+|[./test_vad_models.js](./test_vad_models.js)| Smoke test for Silero, TEN, and FireRed VAD stream creation|
+|[./test_vad_with_non_streaming_asr_sense_voice.js](./test_vad_with_non_streaming_asr_sense_voice.js)| File-based VAD + SenseVoice recognition using the stream API|
 
 ## Speaker identification
 
 |File| Description|
 |---|---|
-|[ ./test_speaker_identification.js]( ./test_speaker_identification.js)| Speaker identification from a file|
+|[./test_speaker_identification.js](./test_speaker_identification.js)| Speaker identification from a file|
 
 ## Spoken language identification
 
@@ -98,10 +159,30 @@ The following tables list the examples in this folder.
 |[./test_keyword_spotter_transducer.js](./test_keyword_spotter_transducer.js)| Keyword spotting from a file using a Zipformer model|
 |[./test_keyword_spotter_transducer_microphone.js](./test_keyword_spotter_transducer_microphone.js)| Keyword spotting from a microphone using a Zipformer model|
 
+## Vosk ONNX models
+
+The native addon supports exported Vosk ONNX models through
+`modelConfig.kaldi.modelDir`. Feature settings, decoder options, and vocabulary
+come from the model directory; no tokens file or feature dimensions are needed.
+
+```bash
+curl -fSL -O https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/vosk-model-small-en-us-0.15-onnx-int8.zip
+unzip vosk-model-small-en-us-0.15-onnx-int8.zip
+node ./test_asr_non_streaming_vosk.js
+node ./test_asr_non_streaming_vosk_async.js
+node ./test_asr_streaming_vosk.js
+```
+
+These examples use fixed paths to the model and its bundled WAV. The async
+example uses `OfflineRecognizer.createAsync()` and `decodeAsync()`. The streaming
+example feeds 0.2-second chunks, prints partial results, and calls
+`inputFinished()` without adding silence padding.
+
 ## Streaming speech-to-text from files
 
 |File| Description|
 |---|---|
+|[./test_asr_streaming_vosk.js](./test_asr_streaming_vosk.js)| Streaming recognition using an exported Vosk ONNX model|
 |[./test_asr_streaming_t_one_ctc.js](./test_asr_streaming_t_one_ctc.js)| Streaming speech recognition from a file using a T-one CTC model|
 |[./test_asr_streaming_transducer.js](./test_asr_streaming_transducer.js)| Streaming speech recognition from a file using a Zipformer transducer model|
 |[./test_asr_streaming_transducer_itn.js](./test_asr_streaming_transducer_itn.js)| Streaming speech recognition from a file using a Zipformer transducer model with ITN|
@@ -109,6 +190,7 @@ The following tables list the examples in this folder.
 |[./test_asr_streaming_ctc.js](./test_asr_streaming_ctc.js)| Streaming speech recognition from a file using a Zipformer CTC model with greedy search|
 |[./test_asr_streaming_ctc_hlg.js](./test_asr_streaming_ctc_hlg.js)| Streaming speech recognition from a file using a Zipformer CTC model with HLG decoding|
 |[./test_asr_streaming_paraformer.js](./test_asr_streaming_paraformer.js)|Streaming speech recognition from a file using a [Paraformer](https://github.com/alibaba-damo-academy/FunASR) model|
+|[./test_asr_streaming_nemotron.js](./test_asr_streaming_nemotron.js)|Streaming speech recognition from a file using a multilingual [NeMo](https://github.com/NVIDIA/NeMo) Nemotron transducer model with per-stream language pinning|
 
 ## Streaming speech-to-text from a microphone
 
@@ -124,6 +206,8 @@ The following tables list the examples in this folder.
 
 |File| Description|
 |---|---|
+|[./test_asr_non_streaming_vosk.js](./test_asr_non_streaming_vosk.js)| Non-streaming recognition using an exported Vosk ONNX model|
+|[./test_asr_non_streaming_vosk_async.js](./test_asr_non_streaming_vosk_async.js)| Async creation and decoding using an exported Vosk ONNX model|
 |[./test_asr_non_streaming_transducer.js](./test_asr_non_streaming_transducer.js)|Non-streaming speech recognition from a file with a Zipformer transducer model|
 |[./test_asr_non_streaming_fire_red_asr.js](./test_asr_non_streaming_fire_red_asr.js)| Non-streaming speech recognition from a file using [FireRedAsr](https://github.com/FireRedTeam/FireRedASR)|
 |[./test_asr_non_streaming_fire_red_asr_ctc.js](./test_asr_non_streaming_fire_red_asr_ctc.js)| Non-streaming speech recognition from a file using [FireRedAsr](https://github.com/FireRedTeam/FireRedASR) CTC model|
@@ -139,9 +223,14 @@ The following tables list the examples in this folder.
 |[./test_asr_non_streaming_medasr_ctc.js](./test_asr_non_streaming_medasr_ctc.js)|Non-streaming speech recognition from a file using a [Google MedASR](https://github.com/google-health/medasr) CTC model with greedy search|
 |[./test_asr_non_streaming_funasr_nano.js](./test_asr_non_streaming_funasr_nano.js)|Non-streaming speech recognition from a file using a [FunASR Nano](https://modelscope.cn/models/FunAudioLLM/Fun-ASR-Nano-2512) model|
 |[./test_asr_non_streaming_funasr_nano_async.js](./test_asr_non_streaming_funasr_nano_async.js)|Async non-streaming speech recognition from multiple files using a [FunASR Nano](https://modelscope.cn/models/FunAudioLLM/Fun-ASR-Nano-2512) model|
+|[./test_asr_non_streaming_cohere_transcribe.js](./test_asr_non_streaming_cohere_transcribe.js)|Non-streaming speech recognition from a file using a [Cohere Transcribe](https://cohere.com/research/papers/cohere-labs-aya-expanse-open-weights-and-multilingual-api-2025) model|
+|[./test_asr_non_streaming_cohere_transcribe_async.js](./test_asr_non_streaming_cohere_transcribe_async.js)|Async non-streaming speech recognition from multiple files using a Cohere Transcribe model|
+|[./test_asr_non_streaming_qwen3_asr.js](./test_asr_non_streaming_qwen3_asr.js)|Non-streaming speech recognition from a file using a [Qwen3 ASR](https://github.com/QwenLM/Qwen3-ASR) model|
+|[./test_asr_non_streaming_qwen3_asr_async.js](./test_asr_non_streaming_qwen3_asr_async.js)|Async non-streaming speech recognition from multiple files using a [Qwen3 ASR](https://github.com/QwenLM/Qwen3-ASR) model|
 |[./test_asr_non_streaming_nemo_canary.js](./test_asr_non_streaming_nemo_canary.js)|Non-streaming speech recognition from a file using a [NeMo](https://github.com/NVIDIA/NeMo) [Canary](https://k2-fsa.github.io/sherpa/onnx/nemo/canary.html#sherpa-onnx-nemo-canary-180m-flash-en-es-de-fr-int8-english-spanish-german-french) model|
 |[./test_asr_non_streaming_zipformer_ctc.js](./test_asr_non_streaming_zipformer_ctc.js)|Non-streaming speech recognition from a file using a Zipformer CTC model with greedy search|
 |[./test_asr_non_streaming_nemo_parakeet_tdt_v2.js](./test_asr_non_streaming_nemo_parakeet_tdt_v2.js)|Non-streaming speech recognition from a file using a [NeMo](https://github.com/NVIDIA/NeMo) [parakeet-tdt-0.6b-v2](https://k2-fsa.github.io/sherpa/onnx/pretrained_models/offline-transducer/nemo-transducer-models.html#sherpa-onnx-nemo-parakeet-tdt-0-6b-v2-int8-english) model with greedy search|
+|[./test_asr_non_streaming_nemo_parakeet_tdt_v2_hotwords.js](./test_asr_non_streaming_nemo_parakeet_tdt_v2_hotwords.js)|Non-streaming speech recognition from a file using a [NeMo](https://github.com/NVIDIA/NeMo) [parakeet-tdt-0.6b-v2](https://k2-fsa.github.io/sherpa/onnx/pretrained_models/offline-transducer/nemo-transducer-models.html#sherpa-onnx-nemo-parakeet-tdt-0-6b-v2-int8-english) model with modified_beam_search and per-stream [hotwords](https://k2-fsa.github.io/sherpa/onnx/hotwords/index.html)|
 |[./test_asr_non_streaming_dolphin_ctc.js](./test_asr_non_streaming_dolphin_ctc.js)|Non-streaming speech recognition from a file using a [Dolphinhttps://github.com/DataoceanAI/Dolphin]) CTC model with greedy search|
 |[./test_asr_non_streaming_paraformer.js](./test_asr_non_streaming_paraformer.js)|Non-streaming speech recognition from a file using [Paraformer](https://github.com/alibaba-damo-academy/FunASR)|
 |[./test_asr_non_streaming_paraformer_itn.js](./test_asr_non_streaming_paraformer_itn.js)|Non-streaming speech recognition from a file using [Paraformer](https://github.com/alibaba-damo-academy/FunASR) with ITN|
@@ -167,21 +256,32 @@ The following tables list the examples in this folder.
 |[./test_tts_non_streaming_pocket_en.js](./test_tts_non_streaming_pocket_en.js)| Zero-shot text-to-speech with a PocketTTS English Model|
 |[./test_tts_non_streaming_pocket_en_async.js](./test_tts_non_streaming_pocket_en_async.js)| Zero-shot text-to-speech with a PocketTTS English Model using async JS API|
 |[./test_tts_non_streaming_pocket_en_play_async.js](./test_tts_non_streaming_pocket_en_play_async.js)| Zero-shot text-to-speech with a PocketTTS English Model using async JS API and live audio playback|
-|[./test_tts_non_streaming_zipvoice_zh_en.js](./test_tts_non_streaming_zipvoice_zh_en.js)| Zero-shot text-to-speech with a ZipVoice Chinese/English Model|
-|[./test_tts_non_streaming_zipvoice_zh_en_async.js](./test_tts_non_streaming_zipvoice_zh_en_async.js)| Zero-shot text-to-speech with a ZipVoice Chinese/English Model using async JS API|
-|[./test_tts_non_streaming_zipvoice_zh_en_play_async.js](./test_tts_non_streaming_zipvoice_zh_en_play_async.js)| Zero-shot text-to-speech with a ZipVoice Chinese/English Model using async JS API and live audio playback|
-|[./test_tts_non_streaming_kitten_en.js](./test_tts_non_streaming_kitten_en.js)| Text-to-speech with a KittenTTS English Model|
-|[./test_tts_non_streaming_kokoro_en.js](./test_tts_non_streaming_kokoro_en.js)| Text-to-speech with a Kokoro English Model|
-|[./test_tts_non_streaming_kokoro_zh_en.js](./test_tts_non_streaming_kokoro_zh_en.js)| Text-to-speech with a Kokoro Model supporting Chinese and English|
-|[./test_tts_non_streaming_matcha_icefall_en.js](./test_tts_non_streaming_matcha_icefall_en.js)| Text-to-speech with a [MatchaTTS English Model](https://k2-fsa.github.io/sherpa/onnx/tts/pretrained_models/matcha.html#matcha-icefall-en-us-ljspeech-american-english-1-female-speaker)|
-|[./test_tts_non_streaming_matcha_icefall_zh.js](./test_tts_non_streaming_matcha_icefall_zh.js)| Text-to-speech with a [MatchaTTS Chinese Model](https://k2-fsa.github.io/sherpa/onnx/tts/pretrained_models/matcha.html#matcha-icefall-zh-baker-chinese-1-female-speaker)|
-|[./test_tts_non_streaming_supertonic_en.js](./test_tts_non_streaming_supertonic_en.js)| Text-to-speech with a Supertonic English Model|
-|[./test_tts_non_streaming_supertonic_en_async.js](./test_tts_non_streaming_supertonic_en_async.js)| Text-to-speech with a Supertonic English Model using async JS API|
-|[./test_tts_non_streaming_supertonic_en_play_async.js](./test_tts_non_streaming_supertonic_en_play_async.js)| Text-to-speech with a Supertonic English Model using async JS API and live audio playback|
-|[./test_tts_non_streaming_vits_piper_en.js](./test_tts_non_streaming_vits_piper_en.js)| Text-to-speech with a [piper](https://github.com/rhasspy/piper) English model|
-|[./test_tts_non_streaming_vits_coqui_de.js](./test_tts_non_streaming_vits_coqui_de.js)| Text-to-speech with a [coqui](https://github.com/coqui-ai/TTS) German model|
-|[./test_tts_non_streaming_vits_zh_ll.js](./test_tts_non_streaming_vits_zh_ll.js)| Text-to-speech with a Chinese model using [cppjieba](https://github.com/yanyiwu/cppjieba)|
-|[./test_tts_non_streaming_vits_zh_aishell3.js](./test_tts_non_streaming_vits_zh_aishell3.js)| Text-to-speech with a Chinese TTS model|
+|[./test_tts_non_streaming_zipvoice_zh_en_lexicon.js](./test_tts_non_streaming_zipvoice_zh_en_lexicon.js)| Zero-shot text-to-speech with a ZipVoice Chinese/English Model|
+|[./test_tts_non_streaming_zipvoice_zh_en_lexicon_async.js](./test_tts_non_streaming_zipvoice_zh_en_lexicon_async.js)| Zero-shot text-to-speech with a ZipVoice Chinese/English Model using async JS API|
+|[./test_tts_non_streaming_zipvoice_zh_en_lexicon_play_async.js](./test_tts_non_streaming_zipvoice_zh_en_lexicon_play_async.js)| Zero-shot text-to-speech with a ZipVoice Chinese/English Model using async JS API and live audio playback|
+|[./test_tts_non_streaming_kitten_en_lexicon.js](./test_tts_non_streaming_kitten_en_lexicon.js)| Text-to-speech with a KittenTTS English Model (async API)|
+|[./test_tts_non_streaming_kitten_en_lexicon_sync.js](./test_tts_non_streaming_kitten_en_lexicon_sync.js)| Text-to-speech with a KittenTTS English Model (sync API)|
+|[./test_tts_non_streaming_kokoro_en_lexicon.js](./test_tts_non_streaming_kokoro_en_lexicon.js)| Text-to-speech with a Kokoro English Model (sync API)|
+|[./test_tts_non_streaming_kokoro_en_lexicon_async.js](./test_tts_non_streaming_kokoro_en_lexicon_async.js)| Text-to-speech with a Kokoro English Model (async API)|
+|[./test_tts_non_streaming_kokoro_zh_en_lexicon.js](./test_tts_non_streaming_kokoro_zh_en_lexicon.js)| Text-to-speech with a Kokoro Model supporting Chinese and English (sync API)|
+|[./test_tts_non_streaming_kokoro_zh_en_lexicon_async.js](./test_tts_non_streaming_kokoro_zh_en_lexicon_async.js)| Text-to-speech with a Kokoro Model supporting Chinese and English (async API)|
+|[./test_tts_non_streaming_matcha_icefall_en_lexicon.js](./test_tts_non_streaming_matcha_icefall_en_lexicon.js)| Text-to-speech with a [MatchaTTS English Model](https://k2-fsa.github.io/sherpa/onnx/tts/pretrained_models/matcha.html#matcha-icefall-en-us-ljspeech-american-english-1-female-speaker) (sync API)|
+|[./test_tts_non_streaming_matcha_icefall_en_lexicon_async.js](./test_tts_non_streaming_matcha_icefall_en_lexicon_async.js)| Text-to-speech with a [MatchaTTS English Model](https://k2-fsa.github.io/sherpa/onnx/tts/pretrained_models/matcha.html#matcha-icefall-en-us-ljspeech-american-english-1-female-speaker) (async API)|
+|[./test_tts_non_streaming_matcha_icefall_zh_lexicon.js](./test_tts_non_streaming_matcha_icefall_zh_lexicon.js)| Text-to-speech with a [MatchaTTS Chinese Model](https://k2-fsa.github.io/sherpa/onnx/tts/pretrained_models/matcha.html#matcha-icefall-zh-baker-chinese-1-female-speaker) (sync API)|
+|[./test_tts_non_streaming_matcha_icefall_zh_lexicon_async.js](./test_tts_non_streaming_matcha_icefall_zh_lexicon_async.js)| Text-to-speech with a [MatchaTTS Chinese Model](https://k2-fsa.github.io/sherpa/onnx/tts/pretrained_models/matcha.html#matcha-icefall-zh-baker-chinese-1-female-speaker) (async API)|
+|[./test_tts_non_streaming_supertonic_en.js](./test_tts_non_streaming_supertonic_en.js)| Text-to-speech with a Supertonic English Model (sync API)|
+|[./test_tts_non_streaming_supertonic_en_async.js](./test_tts_non_streaming_supertonic_en_async.js)| Text-to-speech with a Supertonic English Model (async API)|
+|[./test_tts_non_streaming_supertonic_en_play_async.js](./test_tts_non_streaming_supertonic_en_play_async.js)| Text-to-speech with a Supertonic English Model (async API + live playback)|
+|[./test_tts_non_streaming_vits_piper_en_lexicon.js](./test_tts_non_streaming_vits_piper_en_lexicon.js)| Text-to-speech with a [piper](https://github.com/rhasspy/piper) English model (sync API)|
+|[./test_tts_non_streaming_vits_piper_en_lexicon_async.js](./test_tts_non_streaming_vits_piper_en_lexicon_async.js)| Text-to-speech with a [piper](https://github.com/rhasspy/piper) English model (async API)|
+|[./test_tts_non_streaming_vits_piper_vi_lexicon.js](./test_tts_non_streaming_vits_piper_vi_lexicon.js)| Text-to-speech with a [piper](https://github.com/rhasspy/piper) Vietnamese model using lexicon + TN FST (sync API)|
+|[./test_tts_non_streaming_vits_piper_vi_lexicon_async.js](./test_tts_non_streaming_vits_piper_vi_lexicon_async.js)| Text-to-speech with a [piper](https://github.com/rhasspy/piper) Vietnamese model using lexicon + TN FST (async API)|
+|[./test_tts_non_streaming_vits_coqui_de.js](./test_tts_non_streaming_vits_coqui_de.js)| Text-to-speech with a [coqui](https://github.com/coqui-ai/TTS) German model (sync API)|
+|[./test_tts_non_streaming_vits_coqui_de_async.js](./test_tts_non_streaming_vits_coqui_de_async.js)| Text-to-speech with a [coqui](https://github.com/coqui-ai/TTS) German model (async API)|
+|[./test_tts_non_streaming_vits_zh_ll_lexicon.js](./test_tts_non_streaming_vits_zh_ll_lexicon.js)| Text-to-speech with a Chinese model using [cppjieba](https://github.com/yanyiwu/cppjieba) (sync API)|
+|[./test_tts_non_streaming_vits_zh_ll_lexicon_async.js](./test_tts_non_streaming_vits_zh_ll_lexicon_async.js)| Text-to-speech with a Chinese model using [cppjieba](https://github.com/yanyiwu/cppjieba) (async API)|
+|[./test_tts_non_streaming_vits_zh_aishell3_lexicon.js](./test_tts_non_streaming_vits_zh_aishell3_lexicon.js)| Text-to-speech with a Chinese TTS model (sync API)|
+|[./test_tts_non_streaming_vits_zh_aishell3_lexicon_async.js](./test_tts_non_streaming_vits_zh_aishell3_lexicon_async.js)| Text-to-speech with a Chinese TTS model (async API)|
 
 
 ### Speaker diarization
@@ -208,17 +308,49 @@ wget https://github.com/k2-fsa/sherpa-onnx/releases/download/speech-enhancement-
 node ./test_offline_speech_enhancement_gtcrn.js
 ```
 
+For VoxLock (the model is from https://github.com/arbazsiddiqui/voxlock):
+
+```bash
+wget https://github.com/k2-fsa/sherpa-onnx/releases/download/speech-enhancement-models/sherpa-onnx-voxlock-int8.tar.bz2
+tar xvf sherpa-onnx-voxlock-int8.tar.bz2
+
+node ./test_offline_speech_enhancement_voxlock.js
+node ./test_offline_speech_enhancement_voxlock_with_voice_sample.js
+node ./test_online_speech_enhancement_voxlock.js
+node ./test_online_speech_enhancement_voxlock_with_voice_sample.js
+```
+
 ### Voice Activity detection (VAD)
 
 ```bash
 wget https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx
+wget https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/ten-vad.onnx
+wget https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/fire_red_vad.onnx
 
 
-# To run the test with a microphone, you need to install the package naudiodon2
-npm install naudiodon2
+# To run the test with a microphone, you need to install the package node-cpal
+npm install node-cpal
 
 node ./test_vad_microphone.js
+node ./test_vad_models.js
 ```
+
+VAD input is accepted with `vad.createStream()` and `stream.acceptWaveform({samples, sampleRate})`. The returned stream is the same `OnlineStream` wrapper used by online ASR. Pass it to detector operations such as `vad.isReady(stream)`, `vad.process(stream)`, `vad.isDetected(stream)`, `vad.isEmpty(stream)`, and `vad.front(stream)`. The detector methods also retain their legacy no-stream forms for backward compatibility. The stream handles input resampling and model windowing; use `vad.sampleRate()` for segment audio and timestamps. Choose exactly one model field in the config: `sileroVad`, `tenVad`, or `fireRedVad`.
+
+`vad.front(stream, enableExternalBuffer)` and
+`vad.currentSegment(stream, enableExternalBuffer)` default to external buffers
+(`true`), matching legacy `vad.front()`. Set the argument to `false` to copy
+samples into JavaScript-owned memory. The wrapper detects Electron, warns once
+if `true` is requested, and uses the copy path. Other runtimes that reject
+external buffers also fall back to a copy.
+
+Check speech state and drain completed segments immediately after each
+`vad.process(stream)` call, inside the same readiness loop, before processing
+the next window. Follow the C/C++/Python examples; processing all ready windows
+first can miss speech transitions and accumulate segments in the finite VAD
+audio buffer. After `vad.flush(stream)`, also drain finalized segments when
+`vad.isReady(stream)` is false. See the
+[Node addon API processing example](../scripts/node-addon-api/README.md#vad-stream-processing).
 
 ### Audio tagging with zipformer
 
@@ -275,10 +407,20 @@ rm sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20.tar.bz2
 
 node ./test_asr_streaming_transducer.js
 
-# To run the test with a microphone, you need to install the package naudiodon2
-npm install naudiodon2
+# To run the test with a microphone, you need to install the package node-cpal
+npm install node-cpal
 
 node ./test_asr_streaming_transducer_microphone.js
+```
+
+### Streaming speech recognition with multilingual Nemotron
+
+```bash
+wget https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-1120ms-int8-2026-06-11.tar.bz2
+tar xvf sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-1120ms-int8-2026-06-11.tar.bz2
+rm sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-1120ms-int8-2026-06-11.tar.bz2
+
+node ./test_asr_streaming_nemotron.js
 ```
 
 ### Streaming speech recognition with Zipformer CTC
@@ -293,8 +435,8 @@ node ./test_asr_streaming_ctc.js
 # To decode with HLG.fst
 node ./test_asr_streaming_ctc_hlg.js
 
-# To run the test with a microphone, you need to install the package naudiodon2
-npm install naudiodon2
+# To run the test with a microphone, you need to install the package node-cpal
+npm install node-cpal
 
 node ./test_asr_streaming_ctc_microphone.js
 node ./test_asr_streaming_ctc_hlg_microphone.js
@@ -309,8 +451,8 @@ rm sherpa-onnx-streaming-paraformer-bilingual-zh-en.tar.bz2
 
 node ./test_asr_streaming_paraformer.js
 
-# To run the test with a microphone, you need to install the package naudiodon2
-npm install naudiodon2
+# To run the test with a microphone, you need to install the package node-cpal
+npm install node-cpal
 
 node ./test_asr_streaming_paraformer_microphone.js
 ```
@@ -324,8 +466,8 @@ rm sherpa-onnx-zipformer-en-2023-04-01.tar.bz2
 
 node ./test_asr_non_streaming_transducer.js
 
-# To run VAD + non-streaming ASR with transudcer using a microphone
-npm install naudiodon2
+# To run VAD + non-streaming ASR with transducer using a microphone
+npm install node-cpal
 node ./test_vad_asr_non_streaming_transducer_microphone.js
 ```
 
@@ -358,7 +500,7 @@ rm sherpa-onnx-whisper-tiny.en.tar.bz2
 node ./test_asr_non_streaming_whisper.js
 
 # To run VAD + non-streaming ASR with Whisper using a microphone
-npm install naudiodon2
+npm install node-cpal
 node ./test_vad_asr_non_streaming_whisper_microphone.js
 ```
 
@@ -382,9 +524,31 @@ rm sherpa-onnx-moonshine-tiny-en-int8.tar.bz2
 node ./test_asr_non_streaming_moonshine.js
 
 # To run VAD + non-streaming ASR with Moonshine using a microphone
-npm install naudiodon2
+npm install node-cpal
 node ./test_vad_asr_non_streaming_moonshine_microphone.js
 ```
+
+The file-based VAD + ASR examples for Moonshine, Whisper, and SenseVoice
+support Silero VAD, TEN VAD, and FireRed VAD. Like the C API examples,
+they select the first model file found in the current directory, in this order:
+`silero_vad.onnx`, `ten-vad.onnx`, then `fire_red_vad.onnx`. Download the
+model you want from the
+[asr-models release](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models)
+and keep only that VAD model file in the example directory. For example:
+
+```bash
+# Keep only TEN VAD in the current directory.
+rm -f silero_vad.onnx fire_red_vad.onnx
+wget https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/ten-vad.onnx
+node ./test_vad_with_non_streaming_asr_whisper.js
+```
+
+CI runs each of these three ASR examples with each of the three VAD models
+in a separate job. Each shard removes all three VAD model files before
+downloading its intended model, ensuring only one is present. This matches
+the nine combinations tested by the WASM examples on the `js-vad` branch. Each example feeds 0.2-second chunks, including the
+last partial chunk, drains segments after every processing step, then flushes
+and drains the remaining audio at EOF, following the C/C++ examples.
 
 ### Non-streaming speech recognition with Moonshine + VAD
 
@@ -430,6 +594,9 @@ tar xvf sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2
 rm sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2
 
 node ./test_asr_non_streaming_nemo_parakeet_tdt_v2.js
+
+# Per-stream hotwords (contextual biasing) with modified_beam_search
+node ./test_asr_non_streaming_nemo_parakeet_tdt_v2_hotwords.js
 ```
 
 ### Non-streaming speech recognition with Zipformer CTC models
@@ -443,7 +610,7 @@ rm sherpa-onnx-zipformer-ctc-zh-int8-2025-07-03.tar.bz2
 node ./test_asr_non_streaming_zipformer_ctc.js
 
 # To run VAD + non-streaming ASR with Paraformer using a microphone
-npm install naudiodon2
+npm install node-cpal
 node ./test_vad_asr_non_streaming_zipformer_ctc_microphone.js
 ```
 
@@ -467,7 +634,7 @@ rm sherpa-onnx-nemo-fast-conformer-ctc-be-de-en-es-fr-hr-it-pl-ru-uk-20k.tar.bz2
 node ./test_asr_non_streaming_nemo_ctc.js
 
 # To run VAD + non-streaming ASR with Paraformer using a microphone
-npm install naudiodon2
+npm install node-cpal
 node ./test_vad_asr_non_streaming_nemo_ctc_microphone.js
 ```
 
@@ -489,6 +656,71 @@ tar xvf sherpa-onnx-funasr-nano-int8-2025-12-30.tar.bz2
 rm sherpa-onnx-funasr-nano-int8-2025-12-30.tar.bz2
 
 node ./test_asr_non_streaming_funasr_nano.js
+```
+
+### Asynchronous non-streaming speech recognition with Cohere Transcribe models
+
+This example uses Cohere Transcribe v2 Nano to decode multiple files
+concurrently. It uses explicit language codes for most clips and `auto` for
+the Chinese clip to demonstrate automatic language detection.
+
+```bash
+curl -SL -O https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-cohere-transcribe-2.0-nano-int8.tar.bz2
+tar xvf sherpa-onnx-cohere-transcribe-2.0-nano-int8.tar.bz2
+rm sherpa-onnx-cohere-transcribe-2.0-nano-int8.tar.bz2
+
+node ./test_asr_non_streaming_cohere_transcribe_async.js
+```
+
+In `createStreamFromFile`, uncomment
+`stream.setOption('transcript_mode', 'clean')` to remove fillers and repetitions.
+The default mode is `verbatim`, which preserves them. v1 requires an explicit
+language code and has no transcript mode. Its `usePunct` and `useItn` options
+are not supported by v2. See the
+[model documentation](https://k2-fsa.github.io/sherpa/onnx/cohere_transcribe/index.html)
+for supported languages and model details.
+
+### Non-streaming speech recognition with Cohere Transcribe models
+
+This example uses Cohere Transcribe v2 Nano to decode a single file.
+
+```bash
+curl -SL -O https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-cohere-transcribe-2.0-nano-int8.tar.bz2
+tar xvf sherpa-onnx-cohere-transcribe-2.0-nano-int8.tar.bz2
+rm sherpa-onnx-cohere-transcribe-2.0-nano-int8.tar.bz2
+
+node ./test_asr_non_streaming_cohere_transcribe.js
+```
+
+In the example, replace `stream.setOption('language', 'en')` with
+`stream.setOption('language', 'auto')` to detect the spoken language. To remove
+fillers and repetitions, uncomment
+`stream.setOption('transcript_mode', 'clean')` before decoding. The default mode
+is `verbatim`, which preserves them.
+
+v1 requires an explicit language code and has no transcript mode. Its
+`usePunct` and `useItn` options are not supported by v2. See the
+[model documentation](https://k2-fsa.github.io/sherpa/onnx/cohere_transcribe/index.html)
+for supported languages and model details.
+
+### Asynchronous non-streaming speech recognition with Qwen3 ASR models
+
+```bash
+curl -SL -O https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25.tar.bz2
+tar xvf sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25.tar.bz2
+rm sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25.tar.bz2
+
+node ./test_asr_non_streaming_qwen3_asr_async.js
+```
+
+### Non-streaming speech recognition with Qwen3 ASR models
+
+```bash
+curl -SL -O https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25.tar.bz2
+tar xvf sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25.tar.bz2
+rm sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25.tar.bz2
+
+node ./test_asr_non_streaming_qwen3_asr.js
 ```
 
 ### Non-streaming speech recognition with Google MedASR CTC models
@@ -531,15 +763,15 @@ rm sherpa-onnx-paraformer-zh-2023-09-14.tar.bz2
 node ./test_asr_non_streaming_paraformer.js
 
 # To run VAD + non-streaming ASR with Paraformer using a microphone
-npm install naudiodon2
+npm install node-cpal
 node ./test_vad_asr_non_streaming_paraformer_microphone.js
 ```
 
 ### Non-streaming speech recognition with SenseVoice with homophone replacer
 ```bash
-curl -SL -O https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17.tar.bz2
-tar xvf sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17.tar.bz2
-rm sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17.tar.bz2
+curl -SL -O https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2
+tar xvf sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2
+rm sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2
 
 curl -SL -O https://github.com/k2-fsa/sherpa-onnx/releases/download/hr-files/dict.tar.bz2
 tar xf dict.tar.bz2
@@ -554,14 +786,14 @@ node ./test_asr_non_streaming_sense_voice_with_hr.js
 ### Non-streaming speech recognition with SenseVoice
 
 ```bash
-wget https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17.tar.bz2
-tar xvf sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17.tar.bz2
-rm sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17.tar.bz2
+wget https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2
+tar xvf sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2
+rm sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2
 
 node ./test_asr_non_streaming_sense_voice.js
 
 # To run VAD + non-streaming ASR with Paraformer using a microphone
-npm install naudiodon2
+npm install node-cpal
 node ./test_vad_asr_non_streaming_sense_voice_microphone.js
 ```
 
@@ -607,7 +839,7 @@ rm sherpa-onnx-zipvoice-distill-int8-zh-en-emilia.tar.bz2
 curl -SL -O https://github.com/k2-fsa/sherpa-onnx/releases/download/vocoder-models/vocos_24khz.onnx
 
 # The reference text must match the reference audio transcript.
-node ./test_tts_non_streaming_zipvoice_zh_en_async.js
+node ./test_tts_non_streaming_zipvoice_zh_en_lexicon_async.js
 ```
 
 ### Zero-shot text-to-speech with ZipVoice models (Chinese/English TTS, async API + playback)
@@ -623,7 +855,7 @@ curl -SL -O https://github.com/k2-fsa/sherpa-onnx/releases/download/vocoder-mode
 npm install speaker
 
 # The reference text must match the reference audio transcript.
-node ./test_tts_non_streaming_zipvoice_zh_en_play_async.js
+node ./test_tts_non_streaming_zipvoice_zh_en_lexicon_play_async.js
 ```
 
 ### Zero-shot text-to-speech with ZipVoice models (Chinese/English TTS, sync API)
@@ -636,25 +868,35 @@ rm sherpa-onnx-zipvoice-distill-int8-zh-en-emilia.tar.bz2
 curl -SL -O https://github.com/k2-fsa/sherpa-onnx/releases/download/vocoder-models/vocos_24khz.onnx
 
 # The reference text must match the reference audio transcript.
-node ./test_tts_non_streaming_zipvoice_zh_en.js
+node ./test_tts_non_streaming_zipvoice_zh_en_lexicon.js
 ```
 
-### Text-to-speech with KittenTTS models (English TTS)
+### Text-to-speech with KittenTTS models (English TTS, async API)
 
 ```bash
 curl -SL -O https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kitten-nano-en-v0_1-fp16.tar.bz2
 tar xf kitten-nano-en-v0_1-fp16.tar.bz2
 rm kitten-nano-en-v0_1-fp16.tar.bz2
 
-node ./test_tts_non_streaming_kitten_en.js
+node ./test_tts_non_streaming_kitten_en_lexicon.js
+```
+
+### Text-to-speech with KittenTTS models (English TTS, sync API)
+
+```bash
+curl -SL -O https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kitten-nano-en-v0_1-fp16.tar.bz2
+tar xf kitten-nano-en-v0_1-fp16.tar.bz2
+rm kitten-nano-en-v0_1-fp16.tar.bz2
+
+node ./test_tts_non_streaming_kitten_en_lexicon_sync.js
 ```
 
 ### Text-to-speech with Supertonic TTS models (English TTS, sync API)
 
 ```bash
-curl -SL -O https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/sherpa-onnx-supertonic-tts-int8-2026-03-06.tar.bz2
-tar xf sherpa-onnx-supertonic-tts-int8-2026-03-06.tar.bz2
-rm sherpa-onnx-supertonic-tts-int8-2026-03-06.tar.bz2
+curl -SL -O https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/sherpa-onnx-supertonic-3-tts-int8-2026-05-11.tar.bz2
+tar xf sherpa-onnx-supertonic-3-tts-int8-2026-05-11.tar.bz2
+rm sherpa-onnx-supertonic-3-tts-int8-2026-05-11.tar.bz2
 
 node ./test_tts_non_streaming_supertonic_en.js
 ```
@@ -662,9 +904,9 @@ node ./test_tts_non_streaming_supertonic_en.js
 ### Text-to-speech with Supertonic TTS models (English TTS, async API)
 
 ```bash
-curl -SL -O https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/sherpa-onnx-supertonic-tts-int8-2026-03-06.tar.bz2
-tar xf sherpa-onnx-supertonic-tts-int8-2026-03-06.tar.bz2
-rm sherpa-onnx-supertonic-tts-int8-2026-03-06.tar.bz2
+curl -SL -O https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/sherpa-onnx-supertonic-3-tts-int8-2026-05-11.tar.bz2
+tar xf sherpa-onnx-supertonic-3-tts-int8-2026-05-11.tar.bz2
+rm sherpa-onnx-supertonic-3-tts-int8-2026-05-11.tar.bz2
 
 node ./test_tts_non_streaming_supertonic_en_async.js
 ```
@@ -672,36 +914,56 @@ node ./test_tts_non_streaming_supertonic_en_async.js
 ### Text-to-speech with Supertonic TTS models (English TTS, async API + playback)
 
 ```bash
-curl -SL -O https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/sherpa-onnx-supertonic-tts-int8-2026-03-06.tar.bz2
-tar xf sherpa-onnx-supertonic-tts-int8-2026-03-06.tar.bz2
-rm sherpa-onnx-supertonic-tts-int8-2026-03-06.tar.bz2
+curl -SL -O https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/sherpa-onnx-supertonic-3-tts-int8-2026-05-11.tar.bz2
+tar xf sherpa-onnx-supertonic-3-tts-int8-2026-05-11.tar.bz2
+rm sherpa-onnx-supertonic-3-tts-int8-2026-05-11.tar.bz2
 
 npm install speaker
 
 node ./test_tts_non_streaming_supertonic_en_play_async.js
 ```
 
-### Text-to-speech with Kokoro TTS models (Chinese + English TTS)
+### Text-to-speech with Kokoro TTS models (Chinese + English TTS, sync API)
 
 ```bash
 curl -SL -O https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_0.tar.bz2
 tar xf kokoro-multi-lang-v1_0.tar.bz2
 rm kokoro-multi-lang-v1_0.tar.bz2
 
-node ./test_tts_non_streaming_kokoro_zh_en.js
+node ./test_tts_non_streaming_kokoro_zh_en_lexicon.js
 ```
 
-### Text-to-speech with Kokoro TTS models (English TTS)
+### Text-to-speech with Kokoro TTS models (Chinese + English TTS, async API)
+
+```bash
+curl -SL -O https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_0.tar.bz2
+tar xf kokoro-multi-lang-v1_0.tar.bz2
+rm kokoro-multi-lang-v1_0.tar.bz2
+
+node ./test_tts_non_streaming_kokoro_zh_en_lexicon_async.js
+```
+
+### Text-to-speech with Kokoro TTS models (English TTS, sync API)
 
 ```bash
 curl -SL -O https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-en-v0_19.tar.bz2
 tar xf kokoro-en-v0_19.tar.bz2
 rm kokoro-en-v0_19.tar.bz2
 
-node ./test_tts_non_streaming_kokoro_en.js
+node ./test_tts_non_streaming_kokoro_en_lexicon.js
 ```
 
-### Text-to-speech with MatchaTTS models (English TTS)
+### Text-to-speech with Kokoro TTS models (English TTS, async API)
+
+```bash
+curl -SL -O https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-en-v0_19.tar.bz2
+tar xf kokoro-en-v0_19.tar.bz2
+rm kokoro-en-v0_19.tar.bz2
+
+node ./test_tts_non_streaming_kokoro_en_lexicon_async.js
+```
+
+### Text-to-speech with MatchaTTS models (English TTS, sync API)
 ```bash
 wget https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/matcha-icefall-en_US-ljspeech.tar.bz2
 tar xf matcha-icefall-en_US-ljspeech.tar.bz2
@@ -709,10 +971,21 @@ rm matcha-icefall-en_US-ljspeech.tar.bz2
 
 wget https://github.com/k2-fsa/sherpa-onnx/releases/download/vocoder-models/vocos-22khz-univ.onnx
 
-node ./test_tts_non_streaming_matcha_icefall_en.js
+node ./test_tts_non_streaming_matcha_icefall_en_lexicon.js
 ```
 
-### Text-to-speech with MatchaTTS models (Chinese TTS)
+### Text-to-speech with MatchaTTS models (English TTS, async API)
+```bash
+wget https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/matcha-icefall-en_US-ljspeech.tar.bz2
+tar xf matcha-icefall-en_US-ljspeech.tar.bz2
+rm matcha-icefall-en_US-ljspeech.tar.bz2
+
+wget https://github.com/k2-fsa/sherpa-onnx/releases/download/vocoder-models/vocos-22khz-univ.onnx
+
+node ./test_tts_non_streaming_matcha_icefall_en_lexicon_async.js
+```
+
+### Text-to-speech with MatchaTTS models (Chinese TTS, sync API)
 ```bash
 wget https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/matcha-icefall-zh-baker.tar.bz2
 tar xvf matcha-icefall-zh-baker.tar.bz2
@@ -720,20 +993,73 @@ rm matcha-icefall-zh-baker.tar.bz2
 
 wget https://github.com/k2-fsa/sherpa-onnx/releases/download/vocoder-models/vocos-22khz-univ.onnx
 
-node ./test_tts_non_streaming_matcha_icefall_zh.js
+node ./test_tts_non_streaming_matcha_icefall_zh_lexicon.js
 ```
 
-### Text-to-speech with piper VITS models (TTS)
+### Text-to-speech with MatchaTTS models (Chinese TTS, async API)
+```bash
+wget https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/matcha-icefall-zh-baker.tar.bz2
+tar xvf matcha-icefall-zh-baker.tar.bz2
+rm matcha-icefall-zh-baker.tar.bz2
+
+wget https://github.com/k2-fsa/sherpa-onnx/releases/download/vocoder-models/vocos-22khz-univ.onnx
+
+node ./test_tts_non_streaming_matcha_icefall_zh_lexicon_async.js
+```
+
+### Text-to-speech with piper VITS models (sync API)
 
 ```bash
 wget https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_GB-cori-medium.tar.bz2
 tar xvf vits-piper-en_GB-cori-medium.tar.bz2
 rm vits-piper-en_GB-cori-medium.tar.bz2
 
-node ./test_tts_non_streaming_vits_piper_en.js
+node ./test_tts_non_streaming_vits_piper_en_lexicon.js
 ```
 
-### Text-to-speech with piper Coqui-ai/TTS models (TTS)
+### Text-to-speech with piper VITS models (async API)
+
+```bash
+wget https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_GB-cori-medium.tar.bz2
+tar xvf vits-piper-en_GB-cori-medium.tar.bz2
+rm vits-piper-en_GB-cori-medium.tar.bz2
+
+node ./test_tts_non_streaming_vits_piper_en_lexicon_async.js
+```
+
+### Text-to-speech with piper VITS models (Vietnamese lexicon + TN, sync API)
+
+```bash
+wget https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-vi_VN-vais1000-medium.tar.bz2
+tar xvf vits-piper-vi_VN-vais1000-medium.tar.bz2
+rm vits-piper-vi_VN-vais1000-medium.tar.bz2
+
+wget https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/lexicon-vi.txt
+
+wget https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vietnamese-tn.tar.bz2
+tar xvf vietnamese-tn.tar.bz2
+rm vietnamese-tn.tar.bz2
+
+node ./test_tts_non_streaming_vits_piper_vi_lexicon.js
+```
+
+### Text-to-speech with piper VITS models (Vietnamese lexicon + TN, async API)
+
+```bash
+wget https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-vi_VN-vais1000-medium.tar.bz2
+tar xvf vits-piper-vi_VN-vais1000-medium.tar.bz2
+rm vits-piper-vi_VN-vais1000-medium.tar.bz2
+
+wget https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/lexicon-vi.txt
+
+wget https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vietnamese-tn.tar.bz2
+tar xvf vietnamese-tn.tar.bz2
+rm vietnamese-tn.tar.bz2
+
+node ./test_tts_non_streaming_vits_piper_vi_lexicon_async.js
+```
+
+### Text-to-speech with Coqui-ai/TTS VITS models (German, sync API)
 
 ```bash
 wget https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-coqui-de-css10.tar.bz2
@@ -743,24 +1069,54 @@ rm vits-coqui-de-css10.tar.bz2
 node ./test_tts_non_streaming_vits_coqui_de.js
 ```
 
-### Text-to-speech with vits Chinese models (1/2)
+### Text-to-speech with Coqui-ai/TTS VITS models (German, async API)
+
+```bash
+wget https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-coqui-de-css10.tar.bz2
+tar xvf vits-coqui-de-css10.tar.bz2
+rm vits-coqui-de-css10.tar.bz2
+
+node ./test_tts_non_streaming_vits_coqui_de_async.js
+```
+
+### Text-to-speech with vits Chinese zh-ll models (sync API)
 
 ```bash
 wget https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/sherpa-onnx-vits-zh-ll.tar.bz2
 tar xvf sherpa-onnx-vits-zh-ll.tar.bz2
 rm sherpa-onnx-vits-zh-ll.tar.bz2
 
-node ./test_tts_non_streaming_vits_zh_ll.js
+node ./test_tts_non_streaming_vits_zh_ll_lexicon.js
 ```
 
-### Text-to-speech with vits Chinese models (2/2)
+### Text-to-speech with vits Chinese zh-ll models (async API)
+
+```bash
+wget https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/sherpa-onnx-vits-zh-ll.tar.bz2
+tar xvf sherpa-onnx-vits-zh-ll.tar.bz2
+rm sherpa-onnx-vits-zh-ll.tar.bz2
+
+node ./test_tts_non_streaming_vits_zh_ll_lexicon_async.js
+```
+
+### Text-to-speech with vits Chinese AiShell3 models (sync API)
 
 ```bash
 wget https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-icefall-zh-aishell3.tar.bz2
 tar xvf vits-icefall-zh-aishell3.tar.bz2
 rm vits-icefall-zh-aishell3.tar.bz2
 
-node ./test_tts_non_streaming_vits_zh_aishell3.js
+node ./test_tts_non_streaming_vits_zh_aishell3_lexicon.js
+```
+
+### Text-to-speech with vits Chinese AiShell3 models (async API)
+
+```bash
+wget https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-icefall-zh-aishell3.tar.bz2
+tar xvf vits-icefall-zh-aishell3.tar.bz2
+rm vits-icefall-zh-aishell3.tar.bz2
+
+node ./test_tts_non_streaming_vits_zh_aishell3_lexicon_async.js
 ```
 
 ### Spoken language identification with Whisper multi-lingual models
@@ -777,7 +1133,7 @@ rm spoken-language-identification-test-wavs.tar.bz2
 node ./test_spoken_language_identification.js
 
 # To run VAD + spoken language identification using a microphone
-npm install naudiodon2
+npm install node-cpal
 node ./test_vad_spoken_language_identification_microphone.js
 ```
 
@@ -824,6 +1180,6 @@ rm sherpa-onnx-kws-zipformer-wenetspeech-3.3M-2024-01-01.tar.bz2
 node ./test_keyword_spotter_transducer.js
 
 # To run keyword spotting using a microphone
-npm install naudiodon2
+npm install node-cpal
 node ./test_keyword_spotter_transducer_microphone.js
 ```

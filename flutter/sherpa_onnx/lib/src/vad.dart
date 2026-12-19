@@ -4,146 +4,12 @@ import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
 
 import './sherpa_onnx_bindings.dart';
+import './vad_config.dart';
+import './online_stream.dart';
 
-class SileroVadModelConfig {
-  const SileroVadModelConfig(
-      {this.model = '',
-      this.threshold = 0.5,
-      this.minSilenceDuration = 0.5,
-      this.minSpeechDuration = 0.25,
-      this.windowSize = 512,
-      this.maxSpeechDuration = 5.0});
+export './vad_config.dart';
 
-  factory SileroVadModelConfig.fromJson(Map<String, dynamic> json) {
-    return SileroVadModelConfig(
-      model: json['model'] as String? ?? '',
-      threshold: (json['threshold'] as num?)?.toDouble() ?? 0.5,
-      minSilenceDuration:
-          (json['minSilenceDuration'] as num?)?.toDouble() ?? 0.5,
-      minSpeechDuration:
-          (json['minSpeechDuration'] as num?)?.toDouble() ?? 0.25,
-      windowSize: json['windowSize'] as int? ?? 512,
-      maxSpeechDuration: (json['maxSpeechDuration'] as num?)?.toDouble() ?? 5.0,
-    );
-  }
-
-  @override
-  String toString() {
-    return 'SileroVadModelConfig(model: $model, threshold: $threshold, minSilenceDuration: $minSilenceDuration, minSpeechDuration: $minSpeechDuration, windowSize: $windowSize, maxSpeechDuration: $maxSpeechDuration)';
-  }
-
-  Map<String, dynamic> toJson() => {
-        'model': model,
-        'threshold': threshold,
-        'minSilenceDuration': minSilenceDuration,
-        'minSpeechDuration': minSpeechDuration,
-        'windowSize': windowSize,
-        'maxSpeechDuration': maxSpeechDuration,
-      };
-
-  final String model;
-  final double threshold;
-  final double minSilenceDuration;
-  final double minSpeechDuration;
-  final int windowSize;
-  final double maxSpeechDuration;
-}
-
-class TenVadModelConfig {
-  const TenVadModelConfig(
-      {this.model = '',
-      this.threshold = 0.5,
-      this.minSilenceDuration = 0.5,
-      this.minSpeechDuration = 0.25,
-      this.windowSize = 256,
-      this.maxSpeechDuration = 5.0});
-
-  factory TenVadModelConfig.fromJson(Map<String, dynamic> json) {
-    return TenVadModelConfig(
-      model: json['model'] as String? ?? '',
-      threshold: (json['threshold'] as num?)?.toDouble() ?? 0.5,
-      minSilenceDuration:
-          (json['minSilenceDuration'] as num?)?.toDouble() ?? 0.5,
-      minSpeechDuration:
-          (json['minSpeechDuration'] as num?)?.toDouble() ?? 0.25,
-      windowSize: json['windowSize'] as int? ?? 256,
-      maxSpeechDuration: (json['maxSpeechDuration'] as num?)?.toDouble() ?? 5.0,
-    );
-  }
-
-  @override
-  String toString() {
-    return 'TenVadModelConfig(model: $model, threshold: $threshold, minSilenceDuration: $minSilenceDuration, minSpeechDuration: $minSpeechDuration, windowSize: $windowSize, maxSpeechDuration: $maxSpeechDuration)';
-  }
-
-  Map<String, dynamic> toJson() => {
-        'model': model,
-        'threshold': threshold,
-        'minSilenceDuration': minSilenceDuration,
-        'minSpeechDuration': minSpeechDuration,
-        'windowSize': windowSize,
-        'maxSpeechDuration': maxSpeechDuration,
-      };
-
-  final String model;
-  final double threshold;
-  final double minSilenceDuration;
-  final double minSpeechDuration;
-  final int windowSize;
-  final double maxSpeechDuration;
-}
-
-class VadModelConfig {
-  VadModelConfig({
-    this.sileroVad = const SileroVadModelConfig(),
-    this.sampleRate = 16000,
-    this.numThreads = 1,
-    this.provider = 'cpu',
-    this.debug = true,
-    this.tenVad = const TenVadModelConfig(),
-  });
-
-  final SileroVadModelConfig sileroVad;
-  final TenVadModelConfig tenVad;
-  final int sampleRate;
-  final int numThreads;
-  final String provider;
-  final bool debug;
-
-  factory VadModelConfig.fromJson(Map<String, dynamic> json) {
-    return VadModelConfig(
-      sileroVad: SileroVadModelConfig.fromJson(
-          json['sileroVad'] as Map<String, dynamic>? ?? const {}),
-      tenVad: TenVadModelConfig.fromJson(
-          json['tenVad'] as Map<String, dynamic>? ?? const {}),
-      sampleRate: json['sampleRate'] as int? ?? 16000,
-      numThreads: json['numThreads'] as int? ?? 1,
-      provider: json['provider'] as String? ?? 'cpu',
-      debug: json['debug'] as bool? ?? true,
-    );
-  }
-
-  Map<String, dynamic> toJson() => {
-        'sileroVad': sileroVad.toJson(),
-        'tenVad': tenVad.toJson(),
-        'sampleRate': sampleRate,
-        'numThreads': numThreads,
-        'provider': provider,
-        'debug': debug,
-      };
-
-  @override
-  String toString() {
-    return 'VadModelConfig(sileroVad: $sileroVad, tenVad: $tenVad, sampleRate: $sampleRate, numThreads: $numThreads, provider: $provider, debug: $debug)';
-  }
-}
-
-class SpeechSegment {
-  SpeechSegment({required this.samples, required this.start});
-  final Float32List samples;
-  final int start;
-}
-
+/// Circular sample buffer used by VAD-related pipelines.
 class CircularBuffer {
   CircularBuffer.fromPtr({required this.ptr});
 
@@ -169,6 +35,7 @@ class CircularBuffer {
     return CircularBuffer._(ptr: p);
   }
 
+  /// Release the native buffer.
   void free() {
     if (SherpaOnnxBindings.destroyCircularBuffer == null) {
       throw Exception("Please initialize sherpa-onnx first");
@@ -181,6 +48,7 @@ class CircularBuffer {
     ptr = nullptr;
   }
 
+  /// Append samples to the tail of the buffer.
   void push(Float32List data) {
     if (SherpaOnnxBindings.circularBufferPush == null) {
       throw Exception("Please initialize sherpa-onnx first");
@@ -201,6 +69,7 @@ class CircularBuffer {
     calloc.free(p);
   }
 
+  /// Copy [n] samples starting at [startIndex].
   Float32List get({required int startIndex, required int n}) {
     if (SherpaOnnxBindings.circularBufferGet == null) {
       throw Exception("Please initialize sherpa-onnx first");
@@ -226,6 +95,7 @@ class CircularBuffer {
     return ans;
   }
 
+  /// Drop [n] samples from the head of the buffer.
   void pop(int n) {
     if (SherpaOnnxBindings.circularBufferPop == null) {
       throw Exception("Please initialize sherpa-onnx first");
@@ -237,6 +107,7 @@ class CircularBuffer {
     SherpaOnnxBindings.circularBufferPop?.call(ptr, n);
   }
 
+  /// Clear the buffer contents.
   void reset() {
     if (SherpaOnnxBindings.circularBufferReset == null) {
       throw Exception("Please initialize sherpa-onnx first");
@@ -275,12 +146,17 @@ class CircularBuffer {
   Pointer<SherpaOnnxCircularBuffer> ptr;
 }
 
+/// Voice activity detector that emits [SpeechSegment] objects.
+/// Create one [OnlineStream] per audio source with [createStream]. Feed chunks
+/// through the stream, process each ready window, and drain its queue after
+/// each [process] call. [flush] finalizes trailing speech; drain again afterward.
+/// Free streams before their detector. Omitting the optional stream arguments
+/// selects the legacy detector-level queue for backward compatibility.
 class VoiceActivityDetector {
   VoiceActivityDetector.fromPtr({required this.ptr, required this.config});
 
   VoiceActivityDetector._({required this.ptr, required this.config});
 
-  // The user has to invoke VoiceActivityDetector.free() to avoid memory leak.
   factory VoiceActivityDetector(
       {required VadModelConfig config, required double bufferSizeInSeconds}) {
     if (SherpaOnnxBindings.createVoiceActivityDetector == null) {
@@ -315,10 +191,19 @@ class VoiceActivityDetector {
 
     c.ref.debug = config.debug ? 1 : 0;
 
+    final fireRedVadModelPtr = config.fireRedVad.model.toNativeUtf8();
+    c.ref.fireRedVad.model = fireRedVadModelPtr;
+
+    c.ref.fireRedVad.threshold = config.fireRedVad.threshold;
+    c.ref.fireRedVad.minSilenceDuration = config.fireRedVad.minSilenceDuration;
+    c.ref.fireRedVad.minSpeechDuration = config.fireRedVad.minSpeechDuration;
+    c.ref.fireRedVad.maxSpeechDuration = config.fireRedVad.maxSpeechDuration;
+
     final ptr = SherpaOnnxBindings.createVoiceActivityDetector
             ?.call(c, bufferSizeInSeconds) ??
         nullptr;
 
+    calloc.free(fireRedVadModelPtr);
     calloc.free(providerPtr);
     calloc.free(tenVadModelPtr);
     calloc.free(sileroVadModelPtr);
@@ -363,7 +248,13 @@ class VoiceActivityDetector {
     calloc.free(p);
   }
 
-  bool isEmpty() {
+  bool isEmpty([OnlineStream? stream]) {
+    if (stream != null) {
+      return SherpaOnnxBindings.voiceActivityDetectorEmptyWithStream!
+              .call(ptr, stream.ptr) ==
+          1;
+    }
+
     if (SherpaOnnxBindings.voiceActivityDetectorEmpty == null) {
       throw Exception("Please initialize sherpa-onnx first");
     }
@@ -378,7 +269,13 @@ class VoiceActivityDetector {
     return empty == 1;
   }
 
-  bool isDetected() {
+  bool isDetected([OnlineStream? stream]) {
+    if (stream != null) {
+      return SherpaOnnxBindings.voiceActivityDetectorDetectedWithStream!
+              .call(ptr, stream.ptr) ==
+          1;
+    }
+
     if (SherpaOnnxBindings.voiceActivityDetectorDetected == null) {
       throw Exception("Please initialize sherpa-onnx first");
     }
@@ -393,7 +290,13 @@ class VoiceActivityDetector {
     return detected == 1;
   }
 
-  void pop() {
+  void pop([OnlineStream? stream]) {
+    if (stream != null) {
+      SherpaOnnxBindings.voiceActivityDetectorPopWithStream!
+          .call(ptr, stream.ptr);
+      return;
+    }
+
     if (SherpaOnnxBindings.voiceActivityDetectorPop == null) {
       throw Exception("Please initialize sherpa-onnx first");
     }
@@ -404,7 +307,13 @@ class VoiceActivityDetector {
     SherpaOnnxBindings.voiceActivityDetectorPop?.call(ptr);
   }
 
-  void clear() {
+  void clear([OnlineStream? stream]) {
+    if (stream != null) {
+      SherpaOnnxBindings.voiceActivityDetectorClearWithStream!
+          .call(ptr, stream.ptr);
+      return;
+    }
+
     if (SherpaOnnxBindings.voiceActivityDetectorClear == null) {
       throw Exception("Please initialize sherpa-onnx first");
     }
@@ -415,7 +324,13 @@ class VoiceActivityDetector {
     SherpaOnnxBindings.voiceActivityDetectorClear?.call(ptr);
   }
 
-  SpeechSegment front() {
+  SpeechSegment front([OnlineStream? stream]) {
+    if (stream != null) {
+      return _copySegment(SherpaOnnxBindings
+          .voiceActivityDetectorFrontWithStream!
+          .call(ptr, stream.ptr));
+    }
+
     if (SherpaOnnxBindings.voiceActivityDetectorFront == null) {
       throw Exception("Please initialize sherpa-onnx first");
     }
@@ -440,7 +355,13 @@ class VoiceActivityDetector {
     return SpeechSegment(samples: samples, start: start);
   }
 
-  void reset() {
+  void reset([OnlineStream? stream]) {
+    if (stream != null) {
+      SherpaOnnxBindings.voiceActivityDetectorResetWithStream!
+          .call(ptr, stream.ptr);
+      return;
+    }
+
     if (SherpaOnnxBindings.voiceActivityDetectorReset == null) {
       throw Exception("Please initialize sherpa-onnx first");
     }
@@ -451,7 +372,15 @@ class VoiceActivityDetector {
     SherpaOnnxBindings.voiceActivityDetectorReset?.call(ptr);
   }
 
-  void flush() {
+  /// Finish input and finalize trailing speech. Drain the queue afterward even
+  /// when [isReady] returns false. Call [reset] before accepting another input.
+  void flush([OnlineStream? stream]) {
+    if (stream != null) {
+      SherpaOnnxBindings.voiceActivityDetectorFlushWithStream!
+          .call(ptr, stream.ptr);
+      return;
+    }
+
     if (SherpaOnnxBindings.voiceActivityDetectorFlush == null) {
       throw Exception("Please initialize sherpa-onnx first");
     }
@@ -460,6 +389,47 @@ class VoiceActivityDetector {
       return;
     }
     SherpaOnnxBindings.voiceActivityDetectorFlush?.call(ptr);
+  }
+
+  /// Model sample rate, read from the loaded model.
+  int get sampleRate =>
+      SherpaOnnxBindings.voiceActivityDetectorSampleRate!.call(ptr);
+
+  /// Create an independent input stream. Only use it with this detector.
+  /// Free the stream before freeing the detector.
+  OnlineStream createStream() {
+    final p = SherpaOnnxBindings.voiceActivityDetectorCreateStream!.call(ptr);
+    if (p == nullptr) {
+      throw StateError('Failed to create VAD stream');
+    }
+    return OnlineStream(ptr: p);
+  }
+
+  bool isReady(OnlineStream stream) =>
+      SherpaOnnxBindings.voiceActivityDetectorIsReady!.call(ptr, stream.ptr) ==
+      1;
+
+  /// Process one ready window. Check speech state and drain the segment queue
+  /// immediately after each call, before processing the next window.
+  /// After flush(stream), drain finalized segments even if isReady is false.
+  void process(OnlineStream stream) {
+    SherpaOnnxBindings.voiceActivityDetectorProcess!.call(ptr, stream.ptr);
+  }
+
+  /// Copy the ongoing segment, independently of the completed-segment queue.
+  SpeechSegment currentSegment(OnlineStream stream) => _copySegment(
+      SherpaOnnxBindings.voiceActivityDetectorCurrentSegmentWithStream!
+          .call(ptr, stream.ptr));
+
+  SpeechSegment _copySegment(Pointer<SherpaOnnxSpeechSegment> p) {
+    if (p == nullptr) {
+      return SpeechSegment(samples: Float32List(0), start: 0);
+    }
+    final segment = SpeechSegment(
+        samples: Float32List.fromList(p.ref.samples.asTypedList(p.ref.n)),
+        start: p.ref.start);
+    SherpaOnnxBindings.destroySpeechSegment!.call(p);
+    return segment;
   }
 
   Pointer<SherpaOnnxVoiceActivityDetector> ptr;

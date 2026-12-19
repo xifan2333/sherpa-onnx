@@ -7,6 +7,7 @@ from sherpa_onnx.lib._sherpa_onnx import (
     EndpointConfig,
     FeatureExtractorConfig,
     HomophoneReplacerConfig,
+    KaldiModelConfig,
     OnlineCtcFstDecoderConfig,
     OnlineLMConfig,
     OnlineModelConfig,
@@ -32,12 +33,155 @@ def _assert_file_exists(f: str):
 
 
 class OnlineRecognizer(object):
-    """A class for streaming speech recognition.
+    """A class for streaming (online) speech recognition.
 
-    Please refer to the following files for usages
-     - https://github.com/k2-fsa/sherpa-onnx/blob/master/sherpa-onnx/python/tests/test_online_recognizer.py
-     - https://github.com/k2-fsa/sherpa-onnx/blob/master/python-api-examples/online-decode-files.py
+    It supports multiple model families via factory methods:
+
+    - :meth:`from_transducer` -- Zipformer, Nemotron, etc.
+    - :meth:`from_paraformer` -- Streaming Paraformer
+    - :meth:`from_zipformer2_ctc` -- Zipformer2 CTC
+    - :meth:`from_wenet_ctc` -- WeNet CTC
+    - :meth:`from_kaldi` -- Kaldi nnet3 (exported Vosk ONNX models)
+
+    Example using streaming Zipformer transducer::
+
+        import numpy as np
+        import sherpa_onnx
+
+        recognizer = sherpa_onnx.OnlineRecognizer.from_transducer(
+            tokens="./model/tokens.txt",
+            encoder="./model/encoder-epoch-99-avg-1.int8.onnx",
+            decoder="./model/decoder-epoch-99-avg-1.onnx",
+            joiner="./model/joiner-epoch-99-avg-1.int8.onnx",
+            num_threads=2,
+            decoding_method="greedy_search",
+            enable_endpoint_detection=True,
+        )
+
+        # Read audio (float32, normalized to [-1, 1])
+        samples = read_audio("test.wav")  # your own function
+        sample_rate = 16000
+
+        stream = recognizer.create_stream()
+        stream.accept_waveform(sample_rate, samples)
+
+        # Add tail padding and signal end of input
+        tail = np.zeros(int(0.5 * sample_rate), dtype=np.float32)
+        stream.accept_waveform(sample_rate, tail)
+        stream.input_finished()
+
+        # Streaming decode loop
+        while recognizer.is_ready(stream):
+            recognizer.decode_stream(stream)
+
+        result = recognizer.get_result_all(stream)
+        print(result.text)
+
+    Example with endpoint detection::
+
+        stream = recognizer.create_stream()
+        stream.accept_waveform(sample_rate, samples)
+
+        while recognizer.is_ready(stream):
+            recognizer.decode_stream(stream)
+
+        if recognizer.is_endpoint(stream):
+            result = recognizer.get_result_all(stream)
+            print("Endpoint detected:", result.text)
+            recognizer.reset(stream)  # reset for next utterance
+
+    Please refer to the following files for more usages:
+
+    - `<https://github.com/k2-fsa/sherpa-onnx/blob/master/python-api-examples/online-decode-files.py>`_
+    - `<https://github.com/k2-fsa/sherpa-onnx/blob/master/python-api-examples/streaming-zipformer-rtf.py>`_
     """
+
+    @classmethod
+    def from_kaldi(
+        cls,
+        model_dir: str,
+        num_threads: int = 1,
+        debug: bool = False,
+        provider: str = "cpu",
+        rule_fsts: str = "",
+        rule_fars: str = "",
+        hr_dict_dir: str = "",
+        hr_rule_fsts: str = "",
+        hr_lexicon: str = "",
+        enable_endpoint_detection: bool = False,
+        rule1_min_trailing_silence: float = 2.4,
+        rule2_min_trailing_silence: float = 1.2,
+        rule3_min_utterance_length: float = 20.0,
+    ):
+        """Create a streaming recognizer for an exported Kaldi nnet3 model.
+
+        The model directory is self-contained: the acoustic model, the
+        features, the decoder options and the word symbols are all read
+        from it (``am/``, ``conf/``, ``ivector/``, ``graph/``).
+
+        Args:
+          model_dir:
+            Path to the exported Kaldi nnet3 model directory.
+          num_threads:
+            Number of threads for neural network computation.
+          debug:
+            True to show debug messages.
+          provider:
+            ONNX Runtime execution provider, e.g., cpu, cuda, or coreml.
+          rule_fsts:
+            If not empty, it specifies FSTs for inverse text normalization.
+            If there are multiple FSTs, they are separated by a comma.
+          rule_fars:
+            If not empty, it specifies FST archives for inverse text normalization.
+            If there are multiple archives, they are separated by a comma.
+          hr_dict_dir:
+            Path to the dict directory for the homophone replacer.
+          hr_rule_fsts:
+            Path to the rule FSTs for the homophone replacer.
+          hr_lexicon:
+            Path to the lexicon for the homophone replacer.
+          enable_endpoint_detection:
+            True to enable endpoint detection. Defaults to False.
+          rule1_min_trailing_silence:
+            Trailing silence in seconds to detect an endpoint even if no speech
+            has been decoded.
+          rule2_min_trailing_silence:
+            Trailing silence in seconds to detect an endpoint after speech
+            has been decoded.
+          rule3_min_utterance_length:
+            Utterance length in seconds to detect an endpoint regardless of
+            trailing silence.
+        """
+        self = cls.__new__(cls)
+        model_config = OnlineModelConfig(
+            kaldi=KaldiModelConfig(model_dir=model_dir),
+            tokens="",
+            num_threads=num_threads,
+            debug=debug,
+            provider_config=ProviderConfig(provider=provider),
+        )
+        endpoint_config = EndpointConfig(
+            rule1_min_trailing_silence=rule1_min_trailing_silence,
+            rule2_min_trailing_silence=rule2_min_trailing_silence,
+            rule3_min_utterance_length=rule3_min_utterance_length,
+        )
+        recognizer_config = OnlineRecognizerConfig(
+            feat_config=FeatureExtractorConfig(),
+            model_config=model_config,
+            endpoint_config=endpoint_config,
+            enable_endpoint=enable_endpoint_detection,
+            decoding_method="greedy_search",
+            rule_fsts=rule_fsts,
+            rule_fars=rule_fars,
+            hr=HomophoneReplacerConfig(
+                dict_dir=hr_dict_dir,
+                lexicon=hr_lexicon,
+                rule_fsts=hr_rule_fsts,
+            ),
+        )
+        self.recognizer = _Recognizer(recognizer_config)
+        self.config = recognizer_config
+        return self
 
     @classmethod
     def from_transducer(
@@ -230,8 +374,6 @@ class OnlineRecognizer(object):
         _assert_file_exists(decoder)
         _assert_file_exists(joiner)
 
-        assert num_threads > 0, num_threads
-
         transducer_config = OnlineTransducerModelConfig(
             encoder=encoder,
             decoder=decoder,
@@ -415,8 +557,6 @@ class OnlineRecognizer(object):
         _assert_file_exists(encoder)
         _assert_file_exists(decoder)
 
-        assert num_threads > 0, num_threads
-
         paraformer_config = OnlineParaformerModelConfig(
             encoder=encoder,
             decoder=decoder,
@@ -534,7 +674,7 @@ class OnlineRecognizer(object):
             H.fst, HL.fst, or HLG.fst
           ctc_max_active:
             Used only when ctc_graph is not empty. It specifies the maximum
-            active paths at a time.
+            active paths at a time. It must be greater than 20.
           provider:
             onnxruntime execution providers. Valid values are: cpu, cuda, coreml.
           rule_fsts:
@@ -549,8 +689,6 @@ class OnlineRecognizer(object):
         self = cls.__new__(cls)
         _assert_file_exists(tokens)
         _assert_file_exists(model)
-
-        assert num_threads > 0, num_threads
 
         zipformer2_ctc_config = OnlineZipformer2CtcModelConfig(model=model)
 
@@ -680,8 +818,6 @@ class OnlineRecognizer(object):
         _assert_file_exists(tokens)
         _assert_file_exists(model)
 
-        assert num_threads > 0, num_threads
-
         t_one_ctc_config = OnlineToneCtcModelConfig(
             model=model,
         )
@@ -805,8 +941,6 @@ class OnlineRecognizer(object):
         self = cls.__new__(cls)
         _assert_file_exists(tokens)
         _assert_file_exists(model)
-
-        assert num_threads > 0, num_threads
 
         nemo_ctc_config = OnlineNeMoCtcModelConfig(
             model=model,
@@ -937,8 +1071,6 @@ class OnlineRecognizer(object):
         _assert_file_exists(tokens)
         _assert_file_exists(model)
 
-        assert num_threads > 0, num_threads
-
         wenet_ctc_config = OnlineWenetCtcModelConfig(
             model=model,
             chunk_size=chunk_size,
@@ -989,49 +1121,192 @@ class OnlineRecognizer(object):
         return self
 
     def create_stream(self, hotwords: Optional[str] = None):
+        """Create a new online stream for streaming recognition.
+
+        Args:
+          hotwords:
+            Optional hotwords string. Each word/phrase is separated by a
+            space, and the tokens within a phrase are separated by the
+            modeling unit separator.
+
+        Returns:
+          A new ``OnlineStream`` instance.
+        """
         if hotwords is None:
             return self.recognizer.create_stream()
         else:
             return self.recognizer.create_stream(hotwords)
 
     def decode_stream(self, s: OnlineStream):
+        """Run one decoding step on a single stream.
+
+        Args:
+          s:
+            The ``OnlineStream`` to decode.
+        """
         self.recognizer.decode_stream(s)
 
     def decode_streams(self, ss: List[OnlineStream]):
+        """Run one decoding step on multiple streams in parallel.
+
+        Args:
+          ss:
+            A list of ``OnlineStream`` instances to decode.
+        """
         self.recognizer.decode_streams(ss)
 
     def is_ready(self, s: OnlineStream) -> bool:
+        """Check whether the stream has enough data for decoding.
+
+        Args:
+          s:
+            The ``OnlineStream`` to check.
+
+        Returns:
+          True if there is enough data to run one decoding step.
+        """
         return self.recognizer.is_ready(s)
 
     def get_result_all(self, s: OnlineStream) -> OnlineRecognizerResult:
+        """Get the full recognition result object for a stream.
+
+        Args:
+          s:
+            The ``OnlineStream`` to query.
+
+        Returns:
+          An ``OnlineRecognizerResult`` containing text, tokens, timestamps,
+          and other fields.
+        """
         return self.recognizer.get_result(s)
 
     def get_result(self, s: OnlineStream) -> str:
+        """Get the recognition result as a plain string.
+
+        Args:
+          s:
+            The ``OnlineStream`` to query.
+
+        Returns:
+          The recognized text with leading/trailing whitespace removed.
+        """
         return self.recognizer.get_result(s).text.strip()
 
     def get_result_as_json_string(self, s: OnlineStream) -> str:
+        """Get the recognition result as a JSON string.
+
+        Args:
+          s:
+            The ``OnlineStream`` to query.
+
+        Returns:
+          A JSON-encoded string representing the recognition result.
+        """
         return self.recognizer.get_result(s).as_json_string()
 
     def tokens(self, s: OnlineStream) -> List[str]:
+        """Get the list of recognized tokens for a stream.
+
+        Args:
+          s:
+            The ``OnlineStream`` to query.
+
+        Returns:
+          A list of token strings from the recognition result.
+        """
         return self.recognizer.get_result(s).tokens
 
     def timestamps(self, s: OnlineStream) -> List[float]:
+        """Get the timestamps of each recognized token.
+
+        Args:
+          s:
+            The ``OnlineStream`` to query.
+
+        Returns:
+          A list of floats where each element is the time in seconds of the
+          corresponding token from :meth:`tokens`.
+        """
         return self.recognizer.get_result(s).timestamps
 
     def start_time(self, s: OnlineStream) -> float:
+        """Get the start time of the current segment.
+
+        Args:
+          s:
+            The ``OnlineStream`` to query.
+
+        Returns:
+          The start time in seconds for the current recognition segment.
+        """
         return self.recognizer.get_result(s).start_time
 
     def ys_probs(self, s: OnlineStream) -> List[float]:
+        """Get the output log probabilities for each recognized token.
+
+        Args:
+          s:
+            The ``OnlineStream`` to query.
+
+        Returns:
+          A list of log-probability values, one per token from
+          :meth:`tokens`.
+        """
         return self.recognizer.get_result(s).ys_probs
 
     def lm_probs(self, s: OnlineStream) -> List[float]:
+        """Get the language model log probabilities for each recognized token.
+
+        Args:
+          s:
+            The ``OnlineStream`` to query.
+
+        Returns:
+          A list of LM log-probability values, one per token from
+          :meth:`tokens`.
+        """
         return self.recognizer.get_result(s).lm_probs
 
     def context_scores(self, s: OnlineStream) -> List[float]:
+        """Get the context biasing scores for each recognized token.
+
+        Args:
+          s:
+            The ``OnlineStream`` to query.
+
+        Returns:
+          A list of context scores, one per token from :meth:`tokens`.
+        """
         return self.recognizer.get_result(s).context_scores
 
     def is_endpoint(self, s: OnlineStream) -> bool:
+        """Check whether an endpoint has been detected for the stream.
+
+        Args:
+          s:
+            The ``OnlineStream`` to check.
+
+        Returns:
+          True if an endpoint (e.g. trailing silence) is detected.
+        """
         return self.recognizer.is_endpoint(s)
 
     def reset(self, s: OnlineStream) -> bool:
+        """Reset the stream state after an endpoint is detected.
+
+        Call this after :meth:`is_endpoint` returns True to prepare the
+        stream for the next utterance.
+
+        For CTC models (except T-one) and NeMo transducer models, this also
+        resets the encoder states. To keep them for a stream, call
+        ``s.set_option("keep_encoder_states", "1")`` (not supported with
+        RKNN or QNN).
+
+        Args:
+          s:
+            The ``OnlineStream`` to reset.
+
+        Returns:
+          True if the stream was successfully reset.
+        """
         return self.recognizer.reset(s)

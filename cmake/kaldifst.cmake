@@ -1,18 +1,24 @@
+include_guard(GLOBAL)
+
 function(download_kaldifst)
+  # Already provided by a parent project.
+  if(TARGET kaldifst_core)
+    return()
+  endif()
+
   include(FetchContent)
 
-  set(kaldifst_URL  "https://github.com/k2-fsa/kaldifst/archive/refs/tags/v1.7.17.tar.gz")
-  set(kaldifst_URL2 "https://hf-mirror.com/csukuangfj/sherpa-onnx-cmake-deps/resolve/main/kaldifst-1.7.17.tar.gz")
-  set(kaldifst_HASH "SHA256=c4b701a23a400bda8032586b02c7e0d5e813a765832df60c23e6df9e62b010f4")
+  set(kaldifst_URL  "https://github.com/k2-fsa/kaldifst/archive/refs/tags/v1.9.2.tar.gz")
+  set(kaldifst_HASH "SHA256=8007cfde794f6c5e287d0e5e22753c1cf3503c9b02512fbcd6dc5d75e5b41fa2")
 
   # If you don't have access to the Internet,
   # please pre-download kaldifst
   set(possible_file_locations
-    $ENV{HOME}/Downloads/kaldifst-1.7.17.tar.gz
-    ${CMAKE_SOURCE_DIR}/kaldifst-1.7.17.tar.gz
-    ${CMAKE_BINARY_DIR}/kaldifst-1.7.17.tar.gz
-    /tmp/kaldifst-1.7.17.tar.gz
-    /star-fj/fangjun/download/github/kaldifst-1.7.17.tar.gz
+    $ENV{HOME}/Downloads/kaldifst-1.9.2.tar.gz
+    ${CMAKE_SOURCE_DIR}/kaldifst-1.9.2.tar.gz
+    ${CMAKE_BINARY_DIR}/kaldifst-1.9.2.tar.gz
+    /tmp/kaldifst-1.9.2.tar.gz
+    /star-fj/fangjun/download/github/kaldifst-1.9.2.tar.gz
   )
 
   foreach(f IN LISTS possible_file_locations)
@@ -20,7 +26,6 @@ function(download_kaldifst)
       set(kaldifst_URL  "${f}")
       file(TO_CMAKE_PATH "${kaldifst_URL}" kaldifst_URL)
       message(STATUS "Found local downloaded kaldifst: ${kaldifst_URL}")
-      set(kaldifst_URL2)
       break()
     endif()
   endforeach()
@@ -29,7 +34,7 @@ function(download_kaldifst)
   set(KALDIFST_BUILD_PYTHON OFF CACHE BOOL "" FORCE)
 
   FetchContent_Declare(kaldifst
-    URL               ${kaldifst_URL} ${kaldifst_URL2}
+    URL               ${kaldifst_URL}
     URL_HASH          ${kaldifst_HASH}
   )
 
@@ -41,6 +46,9 @@ function(download_kaldifst)
   message(STATUS "kaldifst is downloaded to ${kaldifst_SOURCE_DIR}")
   message(STATUS "kaldifst's binary dir is ${kaldifst_BINARY_DIR}")
 
+  # kaldfist's CMakeLists needs its own cmake/ dir on CMAKE_MODULE_PATH at
+  # configure time (include(openfst)); this project's cmake/openfst.cmake
+  # shadows it (module path order) and renames the archives.
   list(APPEND CMAKE_MODULE_PATH ${kaldifst_SOURCE_DIR}/cmake)
 
   if(BUILD_SHARED_LIBS)
@@ -66,7 +74,12 @@ function(download_kaldifst)
   )
 
   set_target_properties(kaldifst_core PROPERTIES OUTPUT_NAME "sherpa-onnx-kaldifst-core")
-  # installed in ./kaldi-decoder.cmake
+
+  if(NOT BUILD_SHARED_LIBS)
+    install(TARGETS
+      kaldifst_core
+    DESTINATION lib)
+  endif()
 endfunction()
 
 download_kaldifst()

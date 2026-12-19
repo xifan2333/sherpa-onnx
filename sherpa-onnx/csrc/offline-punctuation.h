@@ -8,11 +8,6 @@
 #include <string>
 #include <vector>
 
-#if __ANDROID_API__ >= 9
-#include "android/asset_manager.h"
-#include "android/asset_manager_jni.h"
-#endif
-
 #include "sherpa-onnx/csrc/offline-punctuation-model-config.h"
 #include "sherpa-onnx/csrc/parse-options.h"
 
@@ -29,6 +24,11 @@ struct OfflinePunctuationConfig {
   void Register(ParseOptions *po);
   bool Validate() const;
 
+  // Like Validate(), for model files given by a resource manager (Android
+  // asset manager / OHOS native resource manager).
+  template <typename Manager>
+  bool Validate(Manager *mgr) const;
+
   std::string ToString() const;
 };
 
@@ -38,10 +38,8 @@ class OfflinePunctuation {
  public:
   explicit OfflinePunctuation(const OfflinePunctuationConfig &config);
 
-#if __ANDROID_API__ >= 9
-  OfflinePunctuation(AAssetManager *mgr,
-                     const OfflinePunctuationConfig &config);
-#endif
+  template <typename Manager>
+  OfflinePunctuation(Manager *mgr, const OfflinePunctuationConfig &config);
 
   ~OfflinePunctuation();
 

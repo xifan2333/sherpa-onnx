@@ -92,6 +92,18 @@ JNIEXPORT jlong JNICALL Java_com_k2fsa_sherpa_onnx_KeywordSpotter_newFromAsset(
 
   SHERPA_ONNX_LOGE("config:\n%s", config.ToString().c_str());
 
+#if __ANDROID_API__ >= 9
+  if (!config.Validate(mgr)) {
+    SHERPA_ONNX_LOGE("Errors found in config!");
+    return 0;
+  }
+#else
+  if (!config.Validate()) {
+    SHERPA_ONNX_LOGE("Errors found in config!");
+    return 0;
+  }
+#endif
+
   auto kws = new sherpa_onnx::KeywordSpotter(
 #if __ANDROID_API__ >= 9
       mgr,
@@ -189,7 +201,7 @@ JNIEXPORT jobject JNICALL Java_com_k2fsa_sherpa_onnx_KeywordSpotter_getResult(
 
   sherpa_onnx::KeywordResult result = kws->GetResult(stream);
 
-  jstring j_keyword = env->NewStringUTF(result.keyword.c_str());
+  jstring j_keyword = SafeNewStringUTF(env, result.keyword);
 
   // Convert tokens (std::vector<std::string> -> String[])
   jclass string_cls = env->FindClass("java/lang/String");
@@ -203,7 +215,7 @@ JNIEXPORT jobject JNICALL Java_com_k2fsa_sherpa_onnx_KeywordSpotter_getResult(
       env->NewObjectArray(result.tokens.size(), string_cls, nullptr);
 
   for (size_t i = 0; i < result.tokens.size(); ++i) {
-    jstring t = env->NewStringUTF(result.tokens[i].c_str());
+    jstring t = SafeNewStringUTF(env, result.tokens[i]);
     env->SetObjectArrayElement(j_tokens, i, t);
     env->DeleteLocalRef(t);
   }

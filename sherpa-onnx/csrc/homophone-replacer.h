@@ -19,7 +19,7 @@ struct HomophoneReplacerConfig {
   // comma separated fst files, e.g. a.fst,b.fst,c.fst
   std::string rule_fsts;
 
-  bool debug;
+  bool debug{false};
 
   HomophoneReplacerConfig() = default;
 
@@ -33,6 +33,12 @@ struct HomophoneReplacerConfig {
 
   void Register(ParseOptions *po);
   bool Validate() const;
+
+  // Like Validate(), for files given by a resource manager (Android asset
+  // manager / OHOS native resource manager): paths are relative to the
+  // resource root.
+  template <typename Manager>
+  bool Validate(Manager *mgr) const;
 
   std::string ToString() const;
 };

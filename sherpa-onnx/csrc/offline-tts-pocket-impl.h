@@ -27,6 +27,7 @@
 #include "kaldifst/csrc/kaldi-fst-io.h"
 #include "kaldifst/csrc/text-normalizer.h"
 #include "sherpa-onnx/csrc/file-utils.h"
+#include "sherpa-onnx/csrc/fst-utils.h"
 #include "sherpa-onnx/csrc/macros.h"
 #include "sherpa-onnx/csrc/math.h"
 #include "sherpa-onnx/csrc/normal-data-generator.h"
@@ -138,19 +139,11 @@ class OfflineTtsPocketImpl : public OfflineTtsImpl {
 
         auto buf = ReadFile(mgr, f);
 
-        std::unique_ptr<std::istream> s(
-            new std::istringstream(std::string(buf.data(), buf.size())));
-
-        std::unique_ptr<fst::FarReader<fst::StdArc>> reader(
-            fst::FarReader<fst::StdArc>::Open(std::move(s)));
-
-        for (; !reader->Done(); reader->Next()) {
-          std::unique_ptr<fst::StdConstFst> r(
-              fst::CastOrConvertToConstFst(reader->GetFst()->Copy()));
-
+        auto fsts = ReadFstsFromFar(buf);
+        for (auto &r : fsts) {
           tn_list_.push_back(
               std::make_unique<kaldifst::TextNormalizer>(std::move(r)));
-        }  // for (; !reader->Done(); reader->Next())
+        }
       }  // for (const auto &f : files)
     }  // if (!config.rule_fars.empty())
   }
@@ -237,6 +230,19 @@ class OfflineTtsPocketImpl : public OfflineTtsImpl {
 
     sentences = std::move(final_chunks);
 
+    // Each chunk is generated on its own. Without an upper-case first letter
+    // and a final period, the model often drops the first word or repeats
+    // and garbles the last one.
+    std::vector<std::string> prepared;
+    prepared.reserve(sentences.size());
+    for (const auto &s : sentences) {
+      std::string p = PreparePocketTtsText(s);
+      if (!p.empty()) {
+        prepared.push_back(std::move(p));
+      }
+    }
+    sentences = std::move(prepared);
+
     Ort::Value voice_embedding = GetVoiceEmbedding(gen_config);
     if (!voice_embedding) {
       return {};
@@ -300,7 +306,7 @@ class OfflineTtsPocketImpl : public OfflineTtsImpl {
     hash_combine(hash, n);
 
     for (size_t i = 0; i < n; ++i) {
-      uint32_t bits;
+      uint32_t bits = 0;
       std::memcpy(&bits, &p[i], sizeof(float));
       hash_combine(hash, bits);
     }
@@ -484,14 +490,16 @@ class OfflineTtsPocketImpl : public OfflineTtsImpl {
 
     std::vector<float> reference_audio;
 
-    const float *p_audio;
-    int32_t num_samples;
+    const float *p_audio = nullptr;
+    int32_t num_samples = 0;
     if (gen_config.reference_sample_rate != SampleRate()) {
-      SHERPA_ONNX_LOGE(
-          "Creating a resampler:\n"
-          "   in_sample_rate: %d\n"
-          "   output_sample_rate: %d",
-          gen_config.reference_sample_rate, SampleRate());
+      if (config_.model.debug) {
+        SHERPA_ONNX_LOGE(
+            "Creating a resampler:\n"
+            "   in_sample_rate: %d\n"
+            "   output_sample_rate: %d",
+            gen_config.reference_sample_rate, SampleRate());
+      }
 
       float min_freq =
           std::min<int32_t>(gen_config.reference_sample_rate, SampleRate());
@@ -698,7 +706,7 @@ class OfflineTtsPocketImpl : public OfflineTtsImpl {
         : capacity_(cap) {}
 
     EmbeddingPtr Get(size_t key) {
-      std::lock_guard<std::mutex> lock(mutex_);
+      std::scoped_lock lock(mutex_);
 
       auto it = map_.find(key);
       if (it == map_.end()) {
@@ -714,7 +722,7 @@ class OfflineTtsPocketImpl : public OfflineTtsImpl {
     }
 
     void Put(size_t key, std::vector<float> data, std::vector<int64_t> shape) {
-      std::lock_guard<std::mutex> lock(mutex_);
+      std::scoped_lock lock(mutex_);
 
       if (capacity_ == 0) {
         return;
@@ -756,7 +764,7 @@ class OfflineTtsPocketImpl : public OfflineTtsImpl {
         SHERPA_ONNX_EXIT(-1);
       }
 
-      std::lock_guard<std::mutex> lock(mutex_);
+      std::scoped_lock lock(mutex_);
       capacity_ = cap;
 
       while (lru_list_.size() > capacity_) {
@@ -769,12 +777,12 @@ class OfflineTtsPocketImpl : public OfflineTtsImpl {
     }
 
     size_t Size() const {
-      std::lock_guard<std::mutex> lock(mutex_);
+      std::scoped_lock lock(mutex_);
       return lru_list_.size();
     }
 
     void Clear() {
-      std::lock_guard<std::mutex> lock(mutex_);
+      std::scoped_lock lock(mutex_);
       map_.clear();
       lru_list_.clear();
     }

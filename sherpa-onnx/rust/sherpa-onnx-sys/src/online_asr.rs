@@ -2,6 +2,7 @@
 #![allow(non_snake_case)]
 #![allow(non_upper_case_globals)]
 
+use crate::kaldi::KaldiModelConfig;
 use std::os::raw::{c_char, c_float};
 
 #[repr(C)]
@@ -61,6 +62,7 @@ pub struct OnlineModelConfig {
 
     pub nemo_ctc: OnlineNemoCtcModelConfig,
     pub t_one_ctc: OnlineToneCtcModelConfig,
+    pub kaldi: KaldiModelConfig,
 }
 
 #[repr(C)]
@@ -181,6 +183,22 @@ extern "C" {
     );
 
     pub fn SherpaOnnxOnlineStreamInputFinished(stream: *const OnlineStream);
+
+    pub fn SherpaOnnxOnlineStreamSetOption(
+        stream: *const OnlineStream,
+        key: *const c_char,
+        value: *const c_char,
+    );
+
+    pub fn SherpaOnnxOnlineStreamGetOption(
+        stream: *const OnlineStream,
+        key: *const c_char,
+    ) -> *const c_char;
+
+    pub fn SherpaOnnxOnlineStreamHasOption(
+        stream: *const OnlineStream,
+        key: *const c_char,
+    ) -> i32;
 
     pub fn SherpaOnnxOnlineStreamIsEndpoint(
         recognizer: *const OnlineRecognizer,

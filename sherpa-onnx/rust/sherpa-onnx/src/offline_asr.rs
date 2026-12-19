@@ -1,9 +1,55 @@
+//! Offline speech recognition.
+//!
+//! The Rust wrapper exposes the same model families as the native C API. In
+//! typical use, configure exactly one model family inside [`OfflineModelConfig`]
+//! and then create an [`OfflineRecognizer`].
+//!
+//! Repository examples:
+//!
+//! - `rust-api-examples/examples/sense_voice.rs`
+//! - `rust-api-examples/examples/nemo_parakeet.rs`
+//! - `rust-api-examples/examples/moonshine_v2.rs`
+//! - `rust-api-examples/examples/fire_red_asr_ctc.rs`
+//! - `rust-api-examples/examples/w2v_bert_ctc.rs`
+//! - `rust-api-examples/examples/offline_vosk.rs`
+//!
+//! ```no_run
+//! use sherpa_onnx::{
+//!     OfflineRecognizer, OfflineRecognizerConfig, OfflineSenseVoiceModelConfig, Wave,
+//! };
+//!
+//! let wave = Wave::read("./test.wav").expect("read wave");
+//! let mut config = OfflineRecognizerConfig::default();
+//! config.model_config.sense_voice = OfflineSenseVoiceModelConfig {
+//!     model: Some(
+//!         "./sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17-int8/model.int8.onnx".into(),
+//!     ),
+//!     language: Some("auto".into()),
+//!     use_itn: true,
+//! };
+//! config.model_config.tokens = Some(
+//!     "./sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17-int8/tokens.txt".into(),
+//! );
+//!
+//! let recognizer = OfflineRecognizer::create(&config).expect("create recognizer");
+//! let stream = recognizer.create_stream();
+//! stream.accept_waveform(wave.sample_rate(), wave.samples());
+//! recognizer.decode(&stream);
+//! println!("{}", stream.get_result().expect("result").text);
+//! ```
+
+use crate::kaldi::KaldiModelConfig;
 use crate::utils::to_c_ptr;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sherpa_onnx_sys as sys;
 use std::ffi::{CStr, CString};
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+/// Offline transducer model configuration.
+///
+/// This is used for transducer-style models such as the Parakeet example in
+/// `rust-api-examples/examples/nemo_parakeet.rs`.
 pub struct OfflineTransducerModelConfig {
     pub encoder: Option<String>,
     pub decoder: Option<String>,
@@ -20,7 +66,9 @@ impl OfflineTransducerModelConfig {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+/// Offline Paraformer model configuration.
 pub struct OfflineParaformerModelConfig {
     pub model: Option<String>,
 }
@@ -33,7 +81,9 @@ impl OfflineParaformerModelConfig {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+/// Offline NeMo CTC model configuration.
 pub struct OfflineNemoEncDecCtcModelConfig {
     pub model: Option<String>,
 }
@@ -46,7 +96,9 @@ impl OfflineNemoEncDecCtcModelConfig {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+/// Offline Whisper model configuration.
 pub struct OfflineWhisperModelConfig {
     pub encoder: Option<String>,
     pub decoder: Option<String>,
@@ -71,7 +123,9 @@ impl OfflineWhisperModelConfig {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+/// Offline Canary model configuration.
 pub struct OfflineCanaryModelConfig {
     pub encoder: Option<String>,
     pub decoder: Option<String>,
@@ -92,7 +146,9 @@ impl OfflineCanaryModelConfig {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+/// Offline FireRed ASR transducer configuration.
 pub struct OfflineFireRedAsrModelConfig {
     pub encoder: Option<String>,
     pub decoder: Option<String>,
@@ -112,7 +168,10 @@ impl OfflineFireRedAsrModelConfig {
 ///
 /// For Moonshine v2, you need 2 models:
 ///  - encoder, merged_decoder
-#[derive(Clone, Debug, Default)]
+///
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+/// Offline Moonshine model configuration.
 pub struct OfflineMoonshineModelConfig {
     pub preprocessor: Option<String>,
     pub encoder: Option<String>,
@@ -133,7 +192,9 @@ impl OfflineMoonshineModelConfig {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+/// Offline TDNN model configuration.
 pub struct OfflineTdnnModelConfig {
     pub model: Option<String>,
 }
@@ -146,7 +207,9 @@ impl OfflineTdnnModelConfig {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+/// Optional external language model configuration for offline ASR.
 pub struct OfflineLMConfig {
     pub model: Option<String>,
     pub scale: f32,
@@ -168,7 +231,9 @@ impl OfflineLMConfig {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+/// Offline SenseVoice model configuration.
 pub struct OfflineSenseVoiceModelConfig {
     pub model: Option<String>,
     pub language: Option<String>,
@@ -185,7 +250,9 @@ impl OfflineSenseVoiceModelConfig {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+/// Offline Dolphin model configuration.
 pub struct OfflineDolphinModelConfig {
     pub model: Option<String>,
 }
@@ -198,7 +265,9 @@ impl OfflineDolphinModelConfig {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+/// Offline Zipformer CTC model configuration.
 pub struct OfflineZipformerCtcModelConfig {
     pub model: Option<String>,
 }
@@ -211,7 +280,9 @@ impl OfflineZipformerCtcModelConfig {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+/// Offline WeNet CTC model configuration.
 pub struct OfflineWenetCtcModelConfig {
     pub model: Option<String>,
 }
@@ -224,7 +295,9 @@ impl OfflineWenetCtcModelConfig {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+/// Offline omnilingual CTC model configuration.
 pub struct OfflineOmnilingualAsrCtcModelConfig {
     pub model: Option<String>,
 }
@@ -237,7 +310,9 @@ impl OfflineOmnilingualAsrCtcModelConfig {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+/// Offline MedASR CTC model configuration.
 pub struct OfflineMedAsrCtcModelConfig {
     pub model: Option<String>,
 }
@@ -250,7 +325,9 @@ impl OfflineMedAsrCtcModelConfig {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+/// Offline FireRed ASR CTC model configuration.
 pub struct OfflineFireRedAsrCtcModelConfig {
     pub model: Option<String>,
 }
@@ -263,7 +340,95 @@ impl OfflineFireRedAsrCtcModelConfig {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+/// Offline Qwen3 ASR model configuration.
+pub struct OfflineQwen3ASRModelConfig {
+    pub conv_frontend: Option<String>,
+    pub encoder: Option<String>,
+    pub decoder: Option<String>,
+    pub tokenizer: Option<String>,
+    pub max_total_len: i32,
+    pub max_new_tokens: i32,
+    pub temperature: f32,
+    pub top_p: f32,
+    pub seed: i32,
+    pub hotwords: Option<String>,
+}
+impl Default for OfflineQwen3ASRModelConfig {
+    fn default() -> Self {
+        Self {
+            conv_frontend: None,
+            encoder: None,
+            decoder: None,
+            tokenizer: None,
+            max_total_len: 512,
+            max_new_tokens: 128,
+            temperature: 1e-6,
+            top_p: 0.8,
+            seed: 42,
+            hotwords: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+/// Offline Cohere Transcribe model configuration.
+pub struct OfflineCohereTranscribeModelConfig {
+    pub encoder: Option<String>,
+    pub decoder: Option<String>,
+    pub language: Option<String>,
+    pub use_punct: bool,
+    pub use_itn: bool,
+}
+
+impl OfflineCohereTranscribeModelConfig {
+    fn to_sys(&self, cstrings: &mut Vec<CString>) -> sys::OfflineCohereTranscribeModelConfig {
+        sys::OfflineCohereTranscribeModelConfig {
+            encoder: to_c_ptr(&self.encoder, cstrings),
+            decoder: to_c_ptr(&self.decoder, cstrings),
+            language: to_c_ptr(&self.language, cstrings),
+            use_punct: self.use_punct as i32,
+            use_itn: self.use_itn as i32,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+/// Offline w2v-BERT 2.0 CTC model configuration.
+pub struct OfflineW2vBertCtcModelConfig {
+    pub model: Option<String>,
+}
+
+impl OfflineW2vBertCtcModelConfig {
+    fn to_sys(&self, cstrings: &mut Vec<CString>) -> sys::OfflineW2vBertCtcModelConfig {
+        sys::OfflineW2vBertCtcModelConfig {
+            model: to_c_ptr(&self.model, cstrings),
+        }
+    }
+}
+
+impl OfflineQwen3ASRModelConfig {
+    fn to_sys(&self, cstrings: &mut Vec<CString>) -> sys::OfflineQwen3ASRModelConfig {
+        sys::OfflineQwen3ASRModelConfig {
+            conv_frontend: to_c_ptr(&self.conv_frontend, cstrings),
+            encoder: to_c_ptr(&self.encoder, cstrings),
+            decoder: to_c_ptr(&self.decoder, cstrings),
+            tokenizer: to_c_ptr(&self.tokenizer, cstrings),
+            max_total_len: self.max_total_len,
+            max_new_tokens: self.max_new_tokens,
+            temperature: self.temperature,
+            top_p: self.top_p,
+            seed: self.seed,
+            hotwords: to_c_ptr(&self.hotwords, cstrings),
+        }
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+/// Offline FunASR Nano model configuration.
 pub struct OfflineFunASRNanoModelConfig {
     pub encoder_adaptor: Option<String>,
     pub llm: Option<String>,
@@ -318,7 +483,12 @@ impl OfflineFunASRNanoModelConfig {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+/// Aggregate model configuration for offline recognition.
+///
+/// Configure exactly one model family for typical use. Shared options such as
+/// `tokens`, `provider`, and `num_threads` live here as well.
 pub struct OfflineModelConfig {
     pub transducer: OfflineTransducerModelConfig,
     pub paraformer: OfflineParaformerModelConfig,
@@ -336,6 +506,10 @@ pub struct OfflineModelConfig {
     pub medasr: OfflineMedAsrCtcModelConfig,
     pub funasr_nano: OfflineFunASRNanoModelConfig,
     pub fire_red_asr_ctc: OfflineFireRedAsrCtcModelConfig,
+    pub qwen3_asr: OfflineQwen3ASRModelConfig,
+    pub cohere_transcribe: OfflineCohereTranscribeModelConfig,
+    pub w2v_bert_ctc: OfflineW2vBertCtcModelConfig,
+    pub kaldi: KaldiModelConfig,
 
     pub tokens: Option<String>,
     pub num_threads: i32,
@@ -365,11 +539,19 @@ impl OfflineModelConfig {
             tdnn: self
                 .tdnn
                 .to_sys(cstrings),
+            tokens: to_c_ptr(&self.tokens, cstrings),
+            num_threads: self.num_threads,
+            debug: self.debug as i32,
+            provider: to_c_ptr(&self.provider, cstrings),
+            model_type: to_c_ptr(&self.model_type, cstrings),
+            modeling_unit: to_c_ptr(&self.modeling_unit, cstrings),
+            bpe_vocab: to_c_ptr(&self.bpe_vocab, cstrings),
+            telespeech_ctc: to_c_ptr(&self.telespeech_ctc, cstrings),
             sense_voice: self
                 .sense_voice
                 .to_sys(cstrings),
-            canary: self
-                .canary
+            moonshine: self
+                .moonshine
                 .to_sys(cstrings),
             fire_red_asr: self
                 .fire_red_asr
@@ -377,11 +559,11 @@ impl OfflineModelConfig {
             dolphin: self
                 .dolphin
                 .to_sys(cstrings),
-            moonshine: self
-                .moonshine
-                .to_sys(cstrings),
             zipformer_ctc: self
                 .zipformer_ctc
+                .to_sys(cstrings),
+            canary: self
+                .canary
                 .to_sys(cstrings),
             wenet_ctc: self
                 .wenet_ctc
@@ -398,21 +580,31 @@ impl OfflineModelConfig {
             fire_red_asr_ctc: self
                 .fire_red_asr_ctc
                 .to_sys(cstrings),
+            qwen3_asr: self
+                .qwen3_asr
+                .to_sys(cstrings),
+            cohere_transcribe: self
+                .cohere_transcribe
+                .to_sys(cstrings),
+            w2v_bert_ctc: self
+                .w2v_bert_ctc
+                .to_sys(cstrings),
 
-            tokens: to_c_ptr(&self.tokens, cstrings),
-            num_threads: self.num_threads,
-            debug: self.debug as i32,
-            provider: to_c_ptr(&self.provider, cstrings),
-            model_type: to_c_ptr(&self.model_type, cstrings),
-            modeling_unit: to_c_ptr(&self.modeling_unit, cstrings),
-            bpe_vocab: to_c_ptr(&self.bpe_vocab, cstrings),
-            telespeech_ctc: to_c_ptr(&self.telespeech_ctc, cstrings),
+            kaldi: self
+                .kaldi
+                .to_sys(cstrings),
         }
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+/// Top-level configuration for [`OfflineRecognizer`].
+///
+/// Use [`Default`] as a starting point, then fill the fields for the model you
+/// want to run.
 pub struct OfflineRecognizerConfig {
+    #[serde(with = "crate::utils::FeatureConfigDef")]
     pub feat_config: sys::FeatureConfig,
     pub model_config: OfflineModelConfig,
     pub lm_config: OfflineLMConfig,
@@ -424,6 +616,34 @@ pub struct OfflineRecognizerConfig {
     pub rule_fars: Option<String>,
     pub blank_penalty: f32,
     pub hr: super::online_asr::HomophoneReplacerConfig,
+    pub ctc_fst_decoder_config: OfflineCtcFstDecoderConfig,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+/// FST decoder options for CTC models.
+pub struct OfflineCtcFstDecoderConfig {
+    pub graph: Option<String>,
+    pub max_active: i32,
+}
+
+impl Default for OfflineCtcFstDecoderConfig {
+    fn default() -> Self {
+        Self {
+            graph: None,
+            max_active: 3000,
+        }
+    }
+}
+
+impl OfflineCtcFstDecoderConfig {
+    /// Convert to sys struct using `to_c_ptr()`
+    pub(crate) fn to_sys(&self, cstrings: &mut Vec<CString>) -> sys::OfflineCtcFstDecoderConfig {
+        sys::OfflineCtcFstDecoderConfig {
+            graph: to_c_ptr(&self.graph, cstrings),
+            max_active: self.max_active,
+        }
+    }
 }
 
 impl OfflineRecognizerConfig {
@@ -446,6 +666,7 @@ impl OfflineRecognizerConfig {
             hr: self
                 .hr
                 .to_sys(cstrings),
+            ctc_fst_decoder_config: self.ctc_fst_decoder_config.to_sys(cstrings),
         }
     }
 }
@@ -468,23 +689,69 @@ impl Default for OfflineRecognizerConfig {
             rule_fars: None,
             blank_penalty: 0.0,
             hr: super::online_asr::HomophoneReplacerConfig::default(),
+            ctc_fst_decoder_config: OfflineCtcFstDecoderConfig::default(),
         }
     }
 }
 
 #[derive(Clone, Debug, Deserialize)]
+/// Probability of one language from a language identification pass.
+pub struct LangProb {
+    pub lang: String,
+    pub prob: f32,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+/// Recognition result returned by [`OfflineStream::get_result`].
 pub struct OfflineRecognizerResult {
     pub text: String,
     pub tokens: Vec<String>,
     pub timestamps: Option<Vec<f32>>,
     pub durations: Option<Vec<f32>>,
+    pub lang: String,
+    /// Empty unless the stream option top_k_langs is set.
+    pub lang_probs: Vec<LangProb>,
+    /// Log-probability of each token in `tokens`, for the decoders that compute it (for example
+    /// the transducer greedy search); empty otherwise. `exp(mean)` gives a confidence score.
+    #[serde(default)]
+    pub ys_log_probs: Vec<f32>,
 }
 
+/// Offline speech recognizer.
+///
+/// ```no_run
+/// use sherpa_onnx::{
+///     OfflineRecognizer, OfflineRecognizerConfig, OfflineTransducerModelConfig, Wave,
+/// };
+///
+/// let wave = Wave::read("./test.wav").expect("read wave");
+/// let mut config = OfflineRecognizerConfig::default();
+/// config.model_config.transducer = OfflineTransducerModelConfig {
+///     encoder: Some("./sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/encoder.int8.onnx".into()),
+///     decoder: Some("./sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/decoder.int8.onnx".into()),
+///     joiner: Some("./sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/joiner.int8.onnx".into()),
+/// };
+/// config.model_config.tokens =
+///     Some("./sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/tokens.txt".into());
+/// config.model_config.model_type = Some("nemo_transducer".into());
+///
+/// let recognizer = OfflineRecognizer::create(&config).expect("create recognizer");
+/// let stream = recognizer.create_stream();
+/// stream.accept_waveform(wave.sample_rate(), wave.samples());
+/// recognizer.decode(&stream);
+/// let result = stream.get_result().expect("result");
+/// println!("{}", result.text);
+/// ```
 pub struct OfflineRecognizer {
     ptr: *const sys::OfflineRecognizer,
 }
 
+// SAFETY: The sherpa-onnx C library is thread-safe for single-object usage.
+unsafe impl Send for OfflineRecognizer {}
+unsafe impl Sync for OfflineRecognizer {}
+
 impl OfflineRecognizer {
+    /// Create a recognizer from `config`.
     pub fn create(config: &OfflineRecognizerConfig) -> Option<Self> {
         let mut cstrings = Vec::new();
         let sys_config = config.to_sys(&mut cstrings);
@@ -496,21 +763,25 @@ impl OfflineRecognizer {
         }
     }
 
+    /// Create an empty offline stream.
     pub fn create_stream(&self) -> OfflineStream {
         let ptr = unsafe { sys::SherpaOnnxCreateOfflineStream(self.ptr) };
         OfflineStream { ptr }
     }
 
+    /// Create a stream with per-stream hotwords.
     pub fn create_stream_with_hotwords(&self, hotwords: &str) -> OfflineStream {
         let c = CString::new(hotwords).unwrap();
         let ptr = unsafe { sys::SherpaOnnxCreateOfflineStreamWithHotwords(self.ptr, c.as_ptr()) };
         OfflineStream { ptr }
     }
 
+    /// Decode one stream.
     pub fn decode(&self, stream: &OfflineStream) {
         unsafe { sys::SherpaOnnxDecodeOfflineStream(self.ptr, stream.ptr) }
     }
 
+    /// Decode multiple streams in one batch call.
     pub fn decode_multiple_streams(&self, streams: &[&OfflineStream]) {
         let ptrs: Vec<*const sys::OfflineStream> = streams
             .iter()
@@ -530,11 +801,17 @@ impl Drop for OfflineRecognizer {
     }
 }
 
+/// Input stream used by [`OfflineRecognizer`].
 pub struct OfflineStream {
-    ptr: *const sys::OfflineStream,
+    pub(crate) ptr: *const sys::OfflineStream,
 }
 
+// SAFETY: The sherpa-onnx C library is thread-safe for single-object usage.
+unsafe impl Send for OfflineStream {}
+unsafe impl Sync for OfflineStream {}
+
 impl OfflineStream {
+    /// Append samples to the stream.
     pub fn accept_waveform(&self, sample_rate: i32, samples: &[f32]) {
         unsafe {
             sys::SherpaOnnxAcceptWaveformOffline(
@@ -546,6 +823,7 @@ impl OfflineStream {
         }
     }
 
+    /// Fetch the current recognition result.
     pub fn get_result(&self) -> Option<OfflineRecognizerResult> {
         unsafe {
             let cstr = sys::SherpaOnnxGetOfflineStreamResultAsJson(self.ptr);
@@ -559,10 +837,124 @@ impl OfflineStream {
             serde_json::from_str(&s).ok()
         }
     }
+
+    pub fn set_option(&self, key: &str, value: &str) {
+        let key = CString::new(key).unwrap();
+        let value = CString::new(value).unwrap();
+        unsafe { sys::SherpaOnnxOfflineStreamSetOption(self.ptr, key.as_ptr(), value.as_ptr()) }
+    }
+
+    pub fn get_option(&self, key: &str) -> String {
+        let key = CString::new(key).unwrap();
+        unsafe {
+            let p = sys::SherpaOnnxOfflineStreamGetOption(self.ptr, key.as_ptr());
+            if p.is_null() {
+                String::new()
+            } else {
+                CStr::from_ptr(p)
+                    .to_string_lossy()
+                    .into_owned()
+            }
+        }
+    }
+
+    pub fn has_option(&self, key: &str) -> bool {
+        let key = CString::new(key).unwrap();
+        unsafe { sys::SherpaOnnxOfflineStreamHasOption(self.ptr, key.as_ptr()) != 0 }
+    }
 }
 
 impl Drop for OfflineStream {
     fn drop(&mut self) {
         unsafe { sys::SherpaOnnxDestroyOfflineStream(self.ptr) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{from_value, json, to_value};
+
+    #[test]
+    fn offline_model_catalogue_keeps_defaults() {
+        let config: OfflineModelConfig = from_value(json!({
+            "whisper": {"encoder": "e.onnx", "decoder": "d.onnx"},
+            "tokens": "t.txt",
+            "num_threads": 2
+        }))
+        .unwrap();
+        let mut expected = to_value(OfflineModelConfig::default()).unwrap();
+        expected["whisper"]["encoder"] = json!("e.onnx");
+        expected["whisper"]["decoder"] = json!("d.onnx");
+        expected["tokens"] = json!("t.txt");
+        expected["num_threads"] = json!(2);
+        assert_eq!(to_value(config).unwrap(), expected);
+    }
+
+    #[test]
+    fn partial_offline_nested_configs_keep_custom_defaults() {
+        let config: OfflineRecognizerConfig = from_value(json!({
+            "lm_config": {"model": "lm.onnx"},
+            "ctc_fst_decoder_config": {"graph": "graph.fst"},
+            "model_config": {
+                "qwen3_asr": {"encoder": "qwen.onnx"},
+                "funasr_nano": {"llm": "llm.onnx"}
+            }
+        }))
+        .unwrap();
+        assert_eq!(config.max_active_paths, 4);
+        let mut expected = to_value(OfflineRecognizerConfig::default()).unwrap();
+        expected["lm_config"]["model"] = json!("lm.onnx");
+        expected["ctc_fst_decoder_config"]["graph"] = json!("graph.fst");
+        expected["model_config"]["qwen3_asr"]["encoder"] = json!("qwen.onnx");
+        expected["model_config"]["funasr_nano"]["llm"] = json!("llm.onnx");
+        assert_eq!(to_value(config).unwrap(), expected);
+    }
+
+    #[test]
+    fn offline_feat_config_defaults_and_round_trip() {
+        let config: OfflineRecognizerConfig = from_value(json!({
+            "feat_config": {"feature_dim": 128}
+        }))
+        .unwrap();
+        let feat = config.feat_config;
+        assert_eq!(feat.feature_dim, 128);
+        assert_eq!(feat.sample_rate, 16000);
+
+        let config = OfflineRecognizerConfig {
+            feat_config: sys::FeatureConfig {
+                sample_rate: 8000,
+                feature_dim: 128,
+            },
+            ..Default::default()
+        };
+        let value = to_value(config).unwrap();
+        assert_eq!(
+            value["feat_config"],
+            json!({"sample_rate": 8000, "feature_dim": 128})
+        );
+        let restored: OfflineRecognizerConfig = from_value(value.clone()).unwrap();
+        assert_eq!(to_value(restored).unwrap(), value);
+    }
+
+    #[test]
+    fn offline_result_keeps_token_log_probs() {
+        // The shape OfflineRecognitionResult::AsJsonString() writes.
+        let json = r#"{"lang": "", "lang_probs": [], "emotion": "", "event": "", "text": " Hello", "timestamps": [0.24, 0.40], "durations": [0.08, 0.16], "tokens":[" Hel", "lo"], "ys_log_probs": [-0.010050, -0.693147], "words": []}"#;
+        let result: OfflineRecognizerResult = serde_json::from_str(json).unwrap();
+        assert_eq!(result.tokens.len(), result.ys_log_probs.len());
+        assert_eq!(result.ys_log_probs, vec![-0.010050, -0.693147]);
+
+        // Older JSON without the field still parses.
+        let json = r#"{"lang": "", "lang_probs": [], "text": "", "tokens": []}"#;
+        let result: OfflineRecognizerResult = serde_json::from_str(json).unwrap();
+        assert!(result.ys_log_probs.is_empty());
+    }
+
+    #[test]
+    fn empty_offline_recognizer_is_default() {
+        let config: OfflineRecognizerConfig = from_value(json!({})).unwrap();
+        let expected = to_value(OfflineRecognizerConfig::default()).unwrap();
+        assert_eq!(to_value(config).unwrap(), expected);
     }
 }

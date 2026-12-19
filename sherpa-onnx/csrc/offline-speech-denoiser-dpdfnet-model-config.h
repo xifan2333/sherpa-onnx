@@ -12,10 +12,19 @@ namespace sherpa_onnx {
 
 struct OfflineSpeechDenoiserDpdfNetModelConfig {
   std::string model;
+  // Offline attenuation limit in dB. A value of 0 disables it.
+  float attenuation_limit_db = 0.0f;
+
   OfflineSpeechDenoiserDpdfNetModelConfig() = default;
 
   void Register(ParseOptions *po);
   bool Validate() const;
+
+  // Like Validate(), for model files given by a resource manager (Android
+  // asset manager / OHOS native resource manager): `model` is a path
+  // relative to the resource root.
+  template <typename Manager>
+  bool Validate(Manager *mgr) const;
 
   std::string ToString() const;
 };

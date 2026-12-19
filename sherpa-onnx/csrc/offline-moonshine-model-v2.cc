@@ -31,7 +31,7 @@ class OfflineMoonshineModelV2::Impl {
   explicit Impl(const OfflineModelConfig &config)
       : config_(config),
         env_(ORT_LOGGING_LEVEL_ERROR),
-        sess_opts_(GetSessionOptions(config)),
+        sess_opts_(GetSessionOptions(config, &cuda_provider_info_)),
         allocator_{} {
     encoder_sess_ = std::make_unique<Ort::Session>(
         env_, SHERPA_ONNX_TO_ORT_PATH(config.moonshine.encoder), sess_opts_);
@@ -47,7 +47,7 @@ class OfflineMoonshineModelV2::Impl {
   Impl(Manager *mgr, const OfflineModelConfig &config)
       : config_(config),
         env_(ORT_LOGGING_LEVEL_ERROR),
-        sess_opts_(GetSessionOptions(config)),
+        sess_opts_(GetSessionOptions(config, &cuda_provider_info_)),
         allocator_{} {
     {
       auto buf = ReadFile(mgr, config.moonshine.encoder);
@@ -80,9 +80,8 @@ class OfflineMoonshineModelV2::Impl {
       inputs.push_back(std::move(mask_tensor));
     }
 
-    auto features = encoder_sess_->Run(
-        {}, encoder_input_names_ptr_.data(), inputs.data(), inputs.size(),
-        encoder_output_names_ptr_.data(), encoder_output_names_ptr_.size());
+    auto features = Run(*encoder_sess_, inputs, encoder_input_names_ptr_,
+                        encoder_output_names_ptr_, /*has_logits=*/false);
 
     return std::move(features[0]);
   }
@@ -103,9 +102,19 @@ class OfflineMoonshineModelV2::Impl {
     inputs.reserve(4 + states.size());
 
     if (decoder_needs_mask_) {
-      mask.resize(encoder_out.GetTensorTypeAndShapeInfo().GetShape()[1], 1);
-      std::array<int64_t, 2> shape = {
-          1, encoder_out.GetTensorTypeAndShapeInfo().GetShape()[1]};
+      // The moonshine v2 decoder graphs follow the transformers contract:
+      // encoder_attention_mask is at RAW audio length and the graph
+      // downsamples it itself (mask[..., ::downsample_stride], stride 384 =
+      // the conv strides 64*3*2). Feeding it at encoder-frame length made
+      // the internal downsample produce ceil(frames/384) elements, which
+      // fails with an onnxruntime broadcast error above 384 frames (the
+      // caught exception became a silent empty result). Any all-ones length
+      // >= (frames-1)*384 + 1 is semantically correct for unmasked audio;
+      // frames*384 is a safe choice. See issue #3975.
+      int64_t raw_len =
+          encoder_out.GetTensorTypeAndShapeInfo().GetShape()[1] * 384;
+      mask.resize(raw_len, 1);
+      std::array<int64_t, 2> shape = {1, raw_len};
 
       Ort::Value mask_tensor = Ort::Value::CreateTensor<int64_t>(
           memory_info, mask.data(), mask.size(), shape.data(), shape.size());
@@ -127,9 +136,8 @@ class OfflineMoonshineModelV2::Impl {
 
     inputs.push_back(std::move(tensor));
 
-    auto out = decoder_sess_->Run(
-        {}, decoder_input_names_ptr_.data(), inputs.data(), inputs.size(),
-        decoder_output_names_ptr_.data(), decoder_output_names_ptr_.size());
+    auto out = Run(*decoder_sess_, inputs, decoder_input_names_ptr_,
+                   decoder_output_names_ptr_, /*has_logits=*/true);
 
     if (!use_cache_branch) {
       // update encoder and decoder
@@ -258,8 +266,38 @@ class OfflineMoonshineModelV2::Impl {
   }
 
  private:
+  std::vector<Ort::Value> Run(Ort::Session &session,
+                              const std::vector<Ort::Value> &inputs,
+                              const std::vector<const char *> &input_names,
+                              const std::vector<const char *> &output_names,
+                              bool has_logits) const {
+    if (!cuda_provider_info_.enabled) {
+      return session.Run({}, input_names.data(), inputs.data(), inputs.size(),
+                         output_names.data(), output_names.size());
+    }
+
+    const auto device = cuda_provider_info_.device_id;
+    Ort::ThrowOnError(Ort::GetApi().SetCurrentGpuDeviceId(device));
+    Ort::MemoryInfo gpu("Cuda", OrtDeviceAllocator, device, OrtMemTypeDefault);
+    auto cpu = Ort::MemoryInfo::CreateCpu(OrtDeviceAllocator, OrtMemTypeDefault);
+    Ort::IoBinding binding(session);
+    for (size_t i = 0; i < inputs.size(); ++i) {
+      binding.BindInput(input_names[i], inputs[i]);
+    }
+    // Greedy search reads logits on the host. The encoder output and decoder
+    // caches are only inputs to later decoder steps.
+    for (size_t i = 0; i < output_names.size(); ++i) {
+      binding.BindOutput(output_names[i], has_logits && i == 0 ? cpu : gpu);
+    }
+    binding.SynchronizeInputs();
+    session.Run(Ort::RunOptions{nullptr}, binding);
+    binding.SynchronizeOutputs();
+    return binding.GetOutputValues();
+  }
+
   OfflineModelConfig config_;
   Ort::Env env_;
+  CudaProviderInfo cuda_provider_info_;
   Ort::SessionOptions sess_opts_;
   Ort::AllocatorWithDefaultOptions allocator_;
 

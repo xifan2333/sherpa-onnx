@@ -8,12 +8,15 @@
 
 #include "sherpa-onnx/csrc/parse-options.h"
 
+#include "sherpa-onnx/csrc/qnn-config.h"
+
 namespace sherpa_onnx {
 
 struct OnlineTransducerModelConfig {
   std::string encoder;
   std::string decoder;
   std::string joiner;
+  QnnConfig qnn_config;
 
   OnlineTransducerModelConfig() = default;
   OnlineTransducerModelConfig(const std::string &encoder,
@@ -23,6 +26,12 @@ struct OnlineTransducerModelConfig {
 
   void Register(ParseOptions *po);
   bool Validate() const;
+
+  // Like Validate(), for files given by a resource manager (Android asset
+  // manager / OHOS native resource manager): paths are relative to the
+  // resource root.
+  template <typename Manager>
+  bool Validate(Manager *mgr) const;
 
   std::string ToString() const;
 };

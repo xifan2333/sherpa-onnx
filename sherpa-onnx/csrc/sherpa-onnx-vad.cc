@@ -12,8 +12,27 @@
 #include <vector>
 
 #include "sherpa-onnx/csrc/voice-activity-detector.h"
+#include "sherpa-onnx/csrc/macros.h"
+#include "sherpa-onnx/csrc/online-stream.h"
 #include "sherpa-onnx/csrc/wave-reader.h"
 #include "sherpa-onnx/csrc/wave-writer.h"
+
+static void DrainVadSegments(
+    sherpa_onnx::VoiceActivityDetector *vad,
+    const sherpa_onnx::OnlineStream *stream, int32_t vad_sample_rate,
+    std::vector<float> *samples_without_silence) {
+  while (!vad->Empty(stream)) {
+    const auto &segment = vad->Front(stream);
+    double start_time = segment.start / static_cast<double>(vad_sample_rate);
+    double end_time = start_time + segment.samples.size() /
+                                       static_cast<double>(vad_sample_rate);
+    fprintf(stderr, "%.3f -- %.3f\n", start_time, end_time);
+    samples_without_silence->insert(samples_without_silence->end(),
+                                    segment.samples.begin(),
+                                    segment.samples.end());
+    vad->Pop(stream);
+  }
+}
 
 int32_t main(int32_t argc, char *argv[]) {
   const char *kUsageMessage = R"usage(
@@ -31,7 +50,8 @@ https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.on
 For instance, use
 wget https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx
 
-input.wav should be 16kHz.
+Input audio may use any sample rate supported by the audio reader. The VAD
+stream resamples it to the rate required by the loaded model.
 )usage";
 
   sherpa_onnx::ParseOptions po(kUsageMessage);
@@ -44,7 +64,7 @@ input.wav should be 16kHz.
         stderr,
         "Please provide only 2 argument2: the input wav and the output wav\n");
     po.PrintUsage();
-    exit(EXIT_FAILURE);
+    SHERPA_ONNX_EXIT(EXIT_FAILURE);
   }
 
   fprintf(stderr, "%s\n", config.ToString().c_str());
@@ -66,44 +86,30 @@ input.wav should be 16kHz.
     return -1;
   }
 
-  if (sampling_rate != 16000) {
-    fprintf(stderr, "Support only 16000Hz. Given: %d\n", sampling_rate);
-    return -1;
-  }
-
   auto vad = std::make_unique<sherpa_onnx::VoiceActivityDetector>(config);
-
-  int32_t window_size = config.silero_vad.window_size;
-
+  int32_t vad_sample_rate = vad->SampleRate();
+  auto stream = vad->CreateStream();
+  // The stream accepts arbitrary chunk sizes and handles model windows.
+  float chunk_duration_seconds = 0.1f;
+  int32_t chunk_size = std::max<int32_t>(
+      1, sampling_rate * chunk_duration_seconds);
   int32_t i = 0;
-  bool is_eof = false;
-
   std::vector<float> samples_without_silence;
-
-  while (!is_eof) {
-    if (i + window_size < samples.size()) {
-      vad->AcceptWaveform(samples.data() + i, window_size);
-      i += window_size;
-    } else {
-      vad->Flush();
-      is_eof = true;
+  while (i < samples.size()) {
+    int32_t n = std::min<int32_t>(chunk_size, samples.size() - i);
+    stream->AcceptWaveform(sampling_rate, samples.data() + i, n);
+    i += n;
+    while (vad->IsReady(stream.get())) {
+      vad->Process(stream.get());
     }
-
-    while (!vad->Empty()) {
-      const auto &segment = vad->Front();
-      float start_time = segment.start / static_cast<float>(sampling_rate);
-      float end_time = start_time + segment.samples.size() /
-                                        static_cast<float>(sampling_rate);
-
-      fprintf(stderr, "%.3f -- %.3f\n", start_time, end_time);
-      samples_without_silence.insert(samples_without_silence.end(),
-                                     segment.samples.begin(),
-                                     segment.samples.end());
-      vad->Pop();
-    }
+    DrainVadSegments(vad.get(), stream.get(), vad_sample_rate,
+                     &samples_without_silence);
   }
+  vad->Flush(stream.get());
+  DrainVadSegments(vad.get(), stream.get(), vad_sample_rate,
+                   &samples_without_silence);
 
-  sherpa_onnx::WriteWave(po.GetArg(2), sampling_rate,
+  sherpa_onnx::WriteWave(po.GetArg(2), vad_sample_rate,
                          samples_without_silence.data(),
                          samples_without_silence.size());
 

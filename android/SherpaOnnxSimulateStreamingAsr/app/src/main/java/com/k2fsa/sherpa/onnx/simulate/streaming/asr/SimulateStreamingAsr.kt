@@ -14,6 +14,31 @@ import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 
+private fun copyModelDirectory(context: Context, assetPath: String): String {
+    val destination = File(context.filesDir, assetPath)
+    fun copy(path: String, target: File) {
+        val children = context.assets.list(path) ?: error("Cannot list asset: $path")
+        if (children.isNotEmpty()) {
+            check(target.isDirectory || target.mkdirs()) { "Cannot create $target" }
+            for (child in children) {
+                copy("$path/$child", File(target, child))
+            }
+        } else {
+            context.assets.open(path).use { input ->
+                target.outputStream().use { output -> input.copyTo(output) }
+            }
+        }
+    }
+    // Copy on initialization so app updates cannot reuse stale model files.
+    if (destination.exists()) {
+        check(destination.deleteRecursively()) { "Cannot remove $destination" }
+    }
+    check(destination.parentFile!!.isDirectory || destination.parentFile!!.mkdirs())
+    copy(assetPath, destination)
+    return destination.absolutePath
+}
+
+
 
 fun assetExists(assetManager: AssetManager, path: String): Boolean {
     val dir = path.substringBeforeLast('/', "")
@@ -162,6 +187,7 @@ object SimulateStreamingAsr {
                 if (config.modelConfig.senseVoice.qnnConfig.backendLib.isEmpty()
                     && config.modelConfig.zipformerCtc.qnnConfig.backendLib.isEmpty()
                     && config.modelConfig.paraformer.qnnConfig.backendLib.isEmpty()
+                    && config.modelConfig.transducer.qnnConfig.backendLib.isEmpty()
                 ) {
                     Log.e(TAG, "You should provide libQnnHtp.so for qnn")
                     throw IllegalArgumentException("You should provide libQnnHtp.so for qnn")
@@ -222,6 +248,35 @@ object SimulateStreamingAsr {
                             config.modelConfig.paraformer.qnnConfig.contextBinary,
                             context
                         )
+                } else if (config.modelConfig.transducer.encoder.isNotEmpty()
+                    || assetListExists(
+                        context.assets,
+                        config.modelConfig.transducer.qnnConfig.contextBinary
+                    )
+                ) {
+                    if (config.modelConfig.transducer.encoder.isNotEmpty()) {
+                        config.modelConfig.transducer.encoder =
+                            copyAssetListToInternalStorage(
+                                config.modelConfig.transducer.encoder,
+                                context
+                            )
+                        config.modelConfig.transducer.decoder =
+                            copyAssetListToInternalStorage(
+                                config.modelConfig.transducer.decoder,
+                                context
+                            )
+                        config.modelConfig.transducer.joiner =
+                            copyAssetListToInternalStorage(
+                                config.modelConfig.transducer.joiner,
+                                context
+                            )
+                    }
+
+                    config.modelConfig.transducer.qnnConfig.contextBinary =
+                        copyAssetListToInternalStorage(
+                            config.modelConfig.transducer.qnnConfig.contextBinary,
+                            context
+                        )
                 }
 
                 if (config.hr.lexicon.isNotEmpty()) {
@@ -233,6 +288,12 @@ object SimulateStreamingAsr {
                     config.hr.ruleFsts = copyAssetToInternalStorage(config.hr.ruleFsts, context)
                 }
 
+                assetManager = null
+            }
+
+            if (config.modelConfig.kaldi.modelDir.isNotEmpty()) {
+                config.modelConfig.kaldi.modelDir =
+                    copyModelDirectory(context, config.modelConfig.kaldi.modelDir)
                 assetManager = null
             }
 

@@ -1,15 +1,19 @@
 // scripts/node-addon-api/src/non-streaming-asr.cc
 //
 // Copyright (c)  2024  Xiaomi Corporation
+#include <algorithm>
 #include <memory>
 #include <sstream>
+#include <string>
 
 #include "macros.h"  // NOLINT
 #include "napi.h"    // NOLINT
 #include "sherpa-onnx/c-api/c-api.h"
+#include "typed-array.h"  // NOLINT
 
 // defined in ./streaming-asr.cc
 SherpaOnnxFeatureConfig GetFeatureConfig(Napi::Object obj);
+SherpaOnnxKaldiModelConfig GetKaldiModelConfig(Napi::Object obj);
 SherpaOnnxHomophoneReplacerConfig GetHomophoneReplacerConfig(Napi::Object obj);
 
 static SherpaOnnxOfflineTransducerModelConfig GetOfflineTransducerModelConfig(
@@ -150,6 +154,69 @@ static SherpaOnnxOfflineFunASRNanoModelConfig GetOfflineFunAsrNanoModelConfig(
   SHERPA_ONNX_ASSIGN_ATTR_STR(language, language);
   SHERPA_ONNX_ASSIGN_ATTR_INT32(itn, itn);
   SHERPA_ONNX_ASSIGN_ATTR_STR(hotwords, hotwords);
+
+  return c;
+}
+
+static SherpaOnnxOfflineQwen3ASRModelConfig GetOfflineQwen3AsrModelConfig(
+    Napi::Object obj) {
+  SherpaOnnxOfflineQwen3ASRModelConfig c;
+  memset(&c, 0, sizeof(c));
+
+  if (!obj.Has("qwen3Asr") || !obj.Get("qwen3Asr").IsObject()) {
+    return c;
+  }
+
+  Napi::Object o = obj.Get("qwen3Asr").As<Napi::Object>();
+
+  SHERPA_ONNX_ASSIGN_ATTR_STR(conv_frontend, convFrontend);
+  SHERPA_ONNX_ASSIGN_ATTR_STR(encoder, encoder);
+  SHERPA_ONNX_ASSIGN_ATTR_STR(decoder, decoder);
+  SHERPA_ONNX_ASSIGN_ATTR_STR(tokenizer, tokenizer);
+  SHERPA_ONNX_ASSIGN_ATTR_INT32(max_total_len, maxTotalLen);
+  SHERPA_ONNX_ASSIGN_ATTR_INT32(max_new_tokens, maxNewTokens);
+  SHERPA_ONNX_ASSIGN_ATTR_FLOAT(temperature, temperature);
+  SHERPA_ONNX_ASSIGN_ATTR_FLOAT(top_p, topP);
+  SHERPA_ONNX_ASSIGN_ATTR_INT32(seed, seed);
+  SHERPA_ONNX_ASSIGN_ATTR_STR(hotwords, hotwords);
+
+  return c;
+}
+
+static SherpaOnnxOfflineCohereTranscribeModelConfig
+GetOfflineCohereTranscribeModelConfig(Napi::Object obj) {
+  SherpaOnnxOfflineCohereTranscribeModelConfig c;
+  memset(&c, 0, sizeof(c));
+  c.use_punct = 1;
+  c.use_itn = 1;
+
+  if (!obj.Has("cohereTranscribe") || !obj.Get("cohereTranscribe").IsObject()) {
+    return c;
+  }
+
+  Napi::Object o = obj.Get("cohereTranscribe").As<Napi::Object>();
+
+  SHERPA_ONNX_ASSIGN_ATTR_STR(encoder, encoder);
+  SHERPA_ONNX_ASSIGN_ATTR_STR(decoder, decoder);
+  SHERPA_ONNX_ASSIGN_ATTR_STR(language, language);
+  SHERPA_ONNX_ASSIGN_ATTR_INT32(use_punct, usePunct);
+  SHERPA_ONNX_ASSIGN_ATTR_INT32(use_itn, useItn);
+
+  return c;
+}
+
+static SherpaOnnxOfflineW2vBertCtcModelConfig GetOfflineW2vBertCtcModelConfig(
+    Napi::Object obj) {
+  SherpaOnnxOfflineW2vBertCtcModelConfig c;
+  memset(&c, 0, sizeof(c));
+
+  if (!obj.Has("w2vBertCtc") || !obj.Get("w2vBertCtc").IsObject()) {
+    return c;
+  }
+
+  Napi::Object o = obj.Get("w2vBertCtc").As<Napi::Object>();
+
+  SHERPA_ONNX_ASSIGN_ATTR_STR(model, model);
 
   return c;
 }
@@ -316,6 +383,18 @@ static SherpaOnnxOfflineModelConfig GetOfflineModelConfig(Napi::Object obj) {
   c.nemo_ctc = GetOfflineNeMoCtcModelConfig(o);
   c.whisper = GetOfflineWhisperModelConfig(o);
   c.tdnn = GetOfflineTdnnModelConfig(o);
+
+  SHERPA_ONNX_ASSIGN_ATTR_STR(tokens, tokens);
+  SHERPA_ONNX_ASSIGN_ATTR_INT32(num_threads, numThreads);
+
+  SHERPA_ONNX_ASSIGN_ATTR_BOOL(debug, debug);
+
+  SHERPA_ONNX_ASSIGN_ATTR_STR(provider, provider);
+  SHERPA_ONNX_ASSIGN_ATTR_STR(model_type, modelType);
+  SHERPA_ONNX_ASSIGN_ATTR_STR(modeling_unit, modelingUnit);
+  SHERPA_ONNX_ASSIGN_ATTR_STR(bpe_vocab, bpeVocab);
+  SHERPA_ONNX_ASSIGN_ATTR_STR(telespeech_ctc, teleSpeechCtc);
+
   c.sense_voice = GetOfflineSenseVoiceModelConfig(o);
   c.moonshine = GetOfflineMoonshineModelConfig(o);
   c.fire_red_asr = GetOfflineFireRedAsrModelConfig(o);
@@ -327,24 +406,10 @@ static SherpaOnnxOfflineModelConfig GetOfflineModelConfig(Napi::Object obj) {
   c.medasr = GetOfflineMedAsrCtcModelConfig(o);
   c.funasr_nano = GetOfflineFunAsrNanoModelConfig(o);
   c.fire_red_asr_ctc = GetOfflineFireRedAsrCtcModelConfig(o);
-
-  SHERPA_ONNX_ASSIGN_ATTR_STR(tokens, tokens);
-  SHERPA_ONNX_ASSIGN_ATTR_INT32(num_threads, numThreads);
-
-  if (o.Has("debug") &&
-      (o.Get("debug").IsNumber() || o.Get("debug").IsBoolean())) {
-    if (o.Get("debug").IsBoolean()) {
-      c.debug = o.Get("debug").As<Napi::Boolean>().Value();
-    } else {
-      c.debug = o.Get("debug").As<Napi::Number>().Int32Value();
-    }
-  }
-
-  SHERPA_ONNX_ASSIGN_ATTR_STR(provider, provider);
-  SHERPA_ONNX_ASSIGN_ATTR_STR(model_type, modelType);
-  SHERPA_ONNX_ASSIGN_ATTR_STR(modeling_unit, modelingUnit);
-  SHERPA_ONNX_ASSIGN_ATTR_STR(bpe_vocab, bpeVocab);
-  SHERPA_ONNX_ASSIGN_ATTR_STR(telespeech_ctc, teleSpeechCtc);
+  c.qwen3_asr = GetOfflineQwen3AsrModelConfig(o);
+  c.cohere_transcribe = GetOfflineCohereTranscribeModelConfig(o);
+  c.w2v_bert_ctc = GetOfflineW2vBertCtcModelConfig(o);
+  c.kaldi = GetKaldiModelConfig(o);
 
   return c;
 }
@@ -365,6 +430,24 @@ static SherpaOnnxOfflineLMConfig GetOfflineLMConfig(Napi::Object obj) {
   return c;
 }
 
+static SherpaOnnxOfflineCtcFstDecoderConfig GetOfflineCtcFstDecoderConfig(
+    Napi::Object obj) {
+  SherpaOnnxOfflineCtcFstDecoderConfig c;
+  memset(&c, 0, sizeof(c));
+
+  if (!obj.Has("ctcFstDecoderConfig") ||
+      !obj.Get("ctcFstDecoderConfig").IsObject()) {
+    return c;
+  }
+
+  Napi::Object o = obj.Get("ctcFstDecoderConfig").As<Napi::Object>();
+
+  SHERPA_ONNX_ASSIGN_ATTR_STR(graph, graph);
+  SHERPA_ONNX_ASSIGN_ATTR_INT32(max_active, maxActive);
+
+  return c;
+}
+
 static SherpaOnnxOfflineRecognizerConfig ParseConfig(Napi::Object o) {
   SherpaOnnxOfflineRecognizerConfig c;
   memset(&c, 0, sizeof(c));
@@ -372,6 +455,7 @@ static SherpaOnnxOfflineRecognizerConfig ParseConfig(Napi::Object o) {
   c.model_config = GetOfflineModelConfig(o);
   c.lm_config = GetOfflineLMConfig(o);
   c.hr = GetHomophoneReplacerConfig(o);
+  c.ctc_fst_decoder_config = GetOfflineCtcFstDecoderConfig(o);
 
   SHERPA_ONNX_ASSIGN_ATTR_STR(decoding_method, decodingMethod);
   SHERPA_ONNX_ASSIGN_ATTR_INT32(max_active_paths, maxActivePaths);
@@ -433,7 +517,20 @@ static void FreeConfig(const SherpaOnnxOfflineRecognizerConfig &c) {
   SHERPA_ONNX_DELETE_C_STR(c.model_config.funasr_nano.llm);
   SHERPA_ONNX_DELETE_C_STR(c.model_config.funasr_nano.encoder_adaptor);
 
+  SHERPA_ONNX_DELETE_C_STR(c.model_config.qwen3_asr.conv_frontend);
+  SHERPA_ONNX_DELETE_C_STR(c.model_config.qwen3_asr.encoder);
+  SHERPA_ONNX_DELETE_C_STR(c.model_config.qwen3_asr.decoder);
+  SHERPA_ONNX_DELETE_C_STR(c.model_config.qwen3_asr.tokenizer);
+  SHERPA_ONNX_DELETE_C_STR(c.model_config.qwen3_asr.hotwords);
+
+  SHERPA_ONNX_DELETE_C_STR(c.model_config.cohere_transcribe.encoder);
+  SHERPA_ONNX_DELETE_C_STR(c.model_config.cohere_transcribe.decoder);
+  SHERPA_ONNX_DELETE_C_STR(c.model_config.cohere_transcribe.language);
+
   SHERPA_ONNX_DELETE_C_STR(c.model_config.fire_red_asr_ctc.model);
+
+  SHERPA_ONNX_DELETE_C_STR(c.model_config.w2v_bert_ctc.model);
+  SHERPA_ONNX_DELETE_C_STR(c.model_config.kaldi.model_dir);
 
   SHERPA_ONNX_DELETE_C_STR(c.model_config.tokens);
   SHERPA_ONNX_DELETE_C_STR(c.model_config.provider);
@@ -450,6 +547,7 @@ static void FreeConfig(const SherpaOnnxOfflineRecognizerConfig &c) {
   SHERPA_ONNX_DELETE_C_STR(c.rule_fars);
   SHERPA_ONNX_DELETE_C_STR(c.hr.lexicon);
   SHERPA_ONNX_DELETE_C_STR(c.hr.rule_fsts);
+  SHERPA_ONNX_DELETE_C_STR(c.ctc_fst_decoder_config.graph);
 }
 
 static Napi::External<SherpaOnnxOfflineRecognizer>
@@ -457,9 +555,9 @@ CreateOfflineRecognizerWrapper(const Napi::CallbackInfo &info) {
   Napi::Env env = info.Env();
 #if __OHOS__
   // the last argument is the NativeResourceManager
-  if (info.Length() != 2) {
+  if (info.Length() != 1 && info.Length() != 2) {
     std::ostringstream os;
-    os << "Expect only 2 arguments. Given: " << info.Length();
+    os << "Expect 1 or 2 arguments. Given: " << info.Length();
 
     Napi::TypeError::New(env, os.str()).ThrowAsJavaScriptException();
 
@@ -483,18 +581,35 @@ CreateOfflineRecognizerWrapper(const Napi::CallbackInfo &info) {
     return {};
   }
 
+#if __OHOS__
+  bool use_resource_manager =
+      info.Length() == 2 && !info[1].IsUndefined() && !info[1].IsNull();
+  if (use_resource_manager && !info[1].IsObject()) {
+    Napi::TypeError::New(
+        env, "You should pass a resource manager as the second argument.")
+        .ThrowAsJavaScriptException();
+
+    return {};
+  }
+#endif
+
   Napi::Object o = info[0].As<Napi::Object>();
 
   SherpaOnnxOfflineRecognizerConfig c = ParseConfig(o);
 
 #if __OHOS__
-  std::unique_ptr<NativeResourceManager,
-                  decltype(&OH_ResourceManager_ReleaseNativeResourceManager)>
-      mgr(OH_ResourceManager_InitNativeResourceManager(env, info[1]),
-          &OH_ResourceManager_ReleaseNativeResourceManager);
+  const SherpaOnnxOfflineRecognizer *recognizer = nullptr;
 
-  const SherpaOnnxOfflineRecognizer *recognizer =
-      SherpaOnnxCreateOfflineRecognizerOHOS(&c, mgr.get());
+  if (use_resource_manager) {
+    std::unique_ptr<NativeResourceManager,
+                    decltype(&OH_ResourceManager_ReleaseNativeResourceManager)>
+        mgr(OH_ResourceManager_InitNativeResourceManager(env, info[1]),
+            &OH_ResourceManager_ReleaseNativeResourceManager);
+
+    recognizer = SherpaOnnxCreateOfflineRecognizerOHOS(&c, mgr.get());
+  } else {
+    recognizer = SherpaOnnxCreateOfflineRecognizer(&c);
+  }
 #else
   const SherpaOnnxOfflineRecognizer *recognizer =
       SherpaOnnxCreateOfflineRecognizer(&c);
@@ -503,7 +618,8 @@ CreateOfflineRecognizerWrapper(const Napi::CallbackInfo &info) {
   FreeConfig(c);
 
   if (!recognizer) {
-    Napi::TypeError::New(env, "Please check your config!")
+    Napi::TypeError::New(
+        env, ConfigErrorMessage(info[0], "Failed to create offline recognizer."))
         .ThrowAsJavaScriptException();
 
     return {};
@@ -520,15 +636,17 @@ class CreateRecognizerAsyncWorker : public Napi::AsyncWorker {
  public:
   CreateRecognizerAsyncWorker(const Napi::Env &env,
                               const SherpaOnnxOfflineRecognizerConfig &cfg,
-                              const Napi::Promise::Deferred &deferred)
-      : Napi::AsyncWorker(env), cfg_(cfg), deferred_(deferred) {}
+                              const Napi::Promise::Deferred &deferred,
+                                 const std::string &error_message)
+      : Napi::AsyncWorker(env), cfg_(cfg), deferred_(deferred),
+        error_message_(error_message) {}
 
   void Execute() override {
     recognizer_ = SherpaOnnxCreateOfflineRecognizer(&cfg_);
     FreeConfig(cfg_);
 
     if (!recognizer_) {
-      SetError("Failed to create offline recognizer");
+      SetError(error_message_);
     }
   }
 
@@ -548,6 +666,7 @@ class CreateRecognizerAsyncWorker : public Napi::AsyncWorker {
   SherpaOnnxOfflineRecognizerConfig cfg_;
   const SherpaOnnxOfflineRecognizer *recognizer_ = nullptr;
   Napi::Promise::Deferred deferred_;
+  std::string error_message_;
 };
 
 Napi::Value CreateOfflineRecognizerAsyncWrapper(
@@ -559,12 +678,15 @@ Napi::Value CreateOfflineRecognizerAsyncWrapper(
     return env.Null();
   }
 
+  const std::string error_message = ConfigErrorMessage(
+      info[0], "Failed to create offline recognizer.");
+
   SherpaOnnxOfflineRecognizerConfig cfg =
       ParseConfig(info[0].As<Napi::Object>());
 
   Napi::Promise::Deferred deferred = Napi::Promise::Deferred::New(env);
 
-  auto *worker = new CreateRecognizerAsyncWorker(env, cfg, deferred);
+  auto *worker = new CreateRecognizerAsyncWorker(env, cfg, deferred, error_message);
   worker->Queue();
 
   return deferred.Promise();
@@ -573,9 +695,9 @@ Napi::Value CreateOfflineRecognizerAsyncWrapper(
 static Napi::External<SherpaOnnxOfflineStream> CreateOfflineStreamWrapper(
     const Napi::CallbackInfo &info) {
   Napi::Env env = info.Env();
-  if (info.Length() != 1) {
+  if (info.Length() != 1 && info.Length() != 2) {
     std::ostringstream os;
-    os << "Expect only 1 argument. Given: " << info.Length();
+    os << "Expect only 1 or 2 arguments. Given: " << info.Length();
 
     Napi::TypeError::New(env, os.str()).ThrowAsJavaScriptException();
 
@@ -585,7 +707,7 @@ static Napi::External<SherpaOnnxOfflineStream> CreateOfflineStreamWrapper(
   if (!info[0].IsExternal()) {
     Napi::TypeError::New(
         env,
-        "You should pass an offline recognizer pointer as the only argument")
+        "You should pass an offline recognizer pointer as the first argument")
         .ThrowAsJavaScriptException();
 
     return {};
@@ -594,8 +716,32 @@ static Napi::External<SherpaOnnxOfflineStream> CreateOfflineStreamWrapper(
   const SherpaOnnxOfflineRecognizer *recognizer =
       info[0].As<Napi::External<SherpaOnnxOfflineRecognizer>>().Data();
 
-  const SherpaOnnxOfflineStream *stream =
-      SherpaOnnxCreateOfflineStream(recognizer);
+  const SherpaOnnxOfflineStream *stream = nullptr;
+  if (info.Length() == 2) {
+    // Optional per-stream hotwords for contextual biasing. Note that only
+    // transducer models decoded with modified_beam_search support hotwords.
+    if (!info[1].IsString()) {
+      Napi::TypeError::New(env, "Argument 2 should be a string.")
+          .ThrowAsJavaScriptException();
+
+      return {};
+    }
+
+    std::string hotwords = info[1].As<Napi::String>().Utf8Value();
+    stream =
+        SherpaOnnxCreateOfflineStreamWithHotwords(recognizer, hotwords.c_str());
+  } else {
+    stream = SherpaOnnxCreateOfflineStream(recognizer);
+  }
+
+  if (!stream) {
+    Napi::TypeError::New(env,
+                         "Failed to create offline stream. Please check if "
+                         "your model and decoding method support hotwords.")
+        .ThrowAsJavaScriptException();
+
+    return {};
+  }
 
   return Napi::External<SherpaOnnxOfflineStream>::New(
       env, const_cast<SherpaOnnxOfflineStream *>(stream),
@@ -617,7 +763,7 @@ static void AcceptWaveformOfflineWrapper(const Napi::CallbackInfo &info) {
   }
 
   if (!info[0].IsExternal()) {
-    Napi::TypeError::New(env, "Argument 0 should be an online stream pointer.")
+    Napi::TypeError::New(env, "Argument 0 should be an offline stream pointer.")
         .ThrowAsJavaScriptException();
 
     return;
@@ -667,15 +813,112 @@ static void AcceptWaveformOfflineWrapper(const Napi::CallbackInfo &info) {
   Napi::Float32Array samples = obj.Get("samples").As<Napi::Float32Array>();
   int32_t sample_rate = obj.Get("sampleRate").As<Napi::Number>().Int32Value();
 
-#if __OHOS__
-  // Note(fangjun): For unknown reasons on HarmonyOS, we need to divide it by
-  // sizeof(float) here
   SherpaOnnxAcceptWaveformOffline(stream, sample_rate, samples.Data(),
-                                  samples.ElementLength() / sizeof(float));
-#else
-  SherpaOnnxAcceptWaveformOffline(stream, sample_rate, samples.Data(),
-                                  samples.ElementLength());
-#endif
+                                  GetFloat32ArrayElementLength(samples));
+}
+
+static void OfflineStreamSetOptionWrapper(const Napi::CallbackInfo &info) {
+  Napi::Env env = info.Env();
+
+  if (info.Length() != 3) {
+    std::ostringstream os;
+    os << "Expect 3 arguments. Given: " << info.Length();
+    Napi::TypeError::New(env, os.str()).ThrowAsJavaScriptException();
+    return;
+  }
+
+  if (!info[0].IsExternal()) {
+    Napi::TypeError::New(env, "Argument 0 should be an offline stream pointer.")
+        .ThrowAsJavaScriptException();
+    return;
+  }
+
+  if (!info[1].IsString() || !info[2].IsString()) {
+    Napi::TypeError::New(env, "Arguments 1 and 2 should be strings.")
+        .ThrowAsJavaScriptException();
+    return;
+  }
+
+  const SherpaOnnxOfflineStream *stream =
+      info[0].As<Napi::External<SherpaOnnxOfflineStream>>().Data();
+
+  std::string key = info[1].As<Napi::String>().Utf8Value();
+  std::string value = info[2].As<Napi::String>().Utf8Value();
+  SherpaOnnxOfflineStreamSetOption(stream, key.c_str(), value.c_str());
+}
+
+static Napi::String OfflineStreamGetOptionWrapper(
+    const Napi::CallbackInfo &info) {
+  Napi::Env env = info.Env();
+
+  if (info.Length() != 2) {
+    std::ostringstream os;
+    os << "Expect only 2 arguments. Given: " << info.Length();
+    Napi::TypeError::New(env, os.str()).ThrowAsJavaScriptException();
+
+    return {};
+  }
+
+  if (!info[0].IsExternal()) {
+    Napi::TypeError::New(env, "Argument 0 should be an offline stream pointer.")
+        .ThrowAsJavaScriptException();
+
+    return {};
+  }
+
+  if (!info[1].IsString()) {
+    Napi::TypeError::New(env, "Argument 1 should be a string.")
+        .ThrowAsJavaScriptException();
+
+    return {};
+  }
+
+  const SherpaOnnxOfflineStream *stream =
+      info[0].As<Napi::External<SherpaOnnxOfflineStream>>().Data();
+
+  std::string key = info[1].As<Napi::String>().Utf8Value();
+
+  // The returned pointer is owned by the stream and is an empty string if the
+  // option has not been set, so copy it into a JS string right away.
+  const char *value = SherpaOnnxOfflineStreamGetOption(stream, key.c_str());
+
+  return Napi::String::New(env, value ? value : "");
+}
+
+static Napi::Boolean OfflineStreamHasOptionWrapper(
+    const Napi::CallbackInfo &info) {
+  Napi::Env env = info.Env();
+
+  if (info.Length() != 2) {
+    std::ostringstream os;
+    os << "Expect only 2 arguments. Given: " << info.Length();
+    Napi::TypeError::New(env, os.str()).ThrowAsJavaScriptException();
+
+    return {};
+  }
+
+  if (!info[0].IsExternal()) {
+    Napi::TypeError::New(env, "Argument 0 should be an offline stream pointer.")
+        .ThrowAsJavaScriptException();
+
+    return {};
+  }
+
+  if (!info[1].IsString()) {
+    Napi::TypeError::New(env, "Argument 1 should be a string.")
+        .ThrowAsJavaScriptException();
+
+    return {};
+  }
+
+  const SherpaOnnxOfflineStream *stream =
+      info[0].As<Napi::External<SherpaOnnxOfflineStream>>().Data();
+
+  std::string key = info[1].As<Napi::String>().Utf8Value();
+
+  int32_t has_option = SherpaOnnxOfflineStreamHasOption(stream, key.c_str());
+
+  return Napi::Boolean::New(env, has_option);
 }
 
 static void OfflineRecognizerSetConfigWrapper(const Napi::CallbackInfo &info) {
@@ -717,13 +960,20 @@ static void OfflineRecognizerSetConfigWrapper(const Napi::CallbackInfo &info) {
 
 class DecodeOfflineStreamAsyncWorker : public Napi::AsyncWorker {
  public:
-  DecodeOfflineStreamAsyncWorker(Napi::Env env,
-                                 const SherpaOnnxOfflineRecognizer *recognizer,
-                                 const SherpaOnnxOfflineStream *stream,
-                                 Napi::Promise::Deferred deferred)
+  DecodeOfflineStreamAsyncWorker(
+      Napi::Env env, Napi::External<SherpaOnnxOfflineRecognizer> recognizer,
+      Napi::External<SherpaOnnxOfflineStream> stream,
+      Napi::Promise::Deferred deferred)
       : Napi::AsyncWorker(env),
-        recognizer_(recognizer),
-        stream_(stream),
+        recognizer_(recognizer.Data()),
+        stream_(stream.Data()),
+        // Keep the two External handles alive for the whole worker: their
+        // finalizers free the native objects, so without these references
+        // a garbage collection during Execute() would free them under us.
+        // The references are released on the JavaScript thread in OnOK()/
+        // OnError().
+        recognizer_ref_(Napi::Persistent(recognizer)),
+        stream_ref_(Napi::Persistent(stream)),
         deferred_(deferred) {}
 
   void Execute() override {
@@ -736,16 +986,27 @@ class DecodeOfflineStreamAsyncWorker : public Napi::AsyncWorker {
 
   void OnOK() override {
     const char *json = SherpaOnnxGetOfflineStreamResultAsJson(stream_);
+
+    recognizer_ref_.Reset();
+    stream_ref_.Reset();
+
     Napi::String s = Napi::String::New(Env(), json);
     SherpaOnnxDestroyOfflineStreamResultJson(json);
     deferred_.Resolve(s);
   }
 
-  void OnError(const Napi::Error &e) override { deferred_.Reject(e.Value()); }
+  void OnError(const Napi::Error &e) override {
+    recognizer_ref_.Reset();
+    stream_ref_.Reset();
+
+    deferred_.Reject(e.Value());
+  }
 
  private:
   const SherpaOnnxOfflineRecognizer *recognizer_;
   const SherpaOnnxOfflineStream *stream_;
+  Napi::Reference<Napi::External<SherpaOnnxOfflineRecognizer>> recognizer_ref_;
+  Napi::Reference<Napi::External<SherpaOnnxOfflineStream>> stream_ref_;
   Napi::Promise::Deferred deferred_;
 };
 
@@ -767,11 +1028,11 @@ static Napi::Value DecodeOfflineStreamAsyncWrapper(
     return env.Null();
   }
 
-  const SherpaOnnxOfflineRecognizer *recognizer =
-      info[0].As<Napi::External<SherpaOnnxOfflineRecognizer>>().Data();
+  Napi::External<SherpaOnnxOfflineRecognizer> recognizer =
+      info[0].As<Napi::External<SherpaOnnxOfflineRecognizer>>();
 
-  const SherpaOnnxOfflineStream *stream =
-      info[1].As<Napi::External<SherpaOnnxOfflineStream>>().Data();
+  Napi::External<SherpaOnnxOfflineStream> stream =
+      info[1].As<Napi::External<SherpaOnnxOfflineStream>>();
 
   Napi::Promise::Deferred deferred = Napi::Promise::Deferred::New(env);
 
@@ -861,6 +1122,15 @@ void InitNonStreamingAsr(Napi::Env env, Napi::Object exports) {
 
   exports.Set(Napi::String::New(env, "acceptWaveformOffline"),
               Napi::Function::New(env, AcceptWaveformOfflineWrapper));
+
+  exports.Set(Napi::String::New(env, "offlineStreamSetOption"),
+              Napi::Function::New(env, OfflineStreamSetOptionWrapper));
+
+  exports.Set(Napi::String::New(env, "offlineStreamGetOption"),
+              Napi::Function::New(env, OfflineStreamGetOptionWrapper));
+
+  exports.Set(Napi::String::New(env, "offlineStreamHasOption"),
+              Napi::Function::New(env, OfflineStreamHasOptionWrapper));
 
   exports.Set(Napi::String::New(env, "decodeOfflineStream"),
               Napi::Function::New(env, DecodeOfflineStreamWrapper));

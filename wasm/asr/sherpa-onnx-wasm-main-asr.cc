@@ -22,7 +22,8 @@ static_assert(sizeof(SherpaOnnxOnlineModelConfig) ==
                       sizeof(SherpaOnnxOnlineParaformerModelConfig) +
                       sizeof(SherpaOnnxOnlineZipformer2CtcModelConfig) + 9 * 4 +
                       sizeof(SherpaOnnxOnlineNemoCtcModelConfig) +
-                      sizeof(SherpaOnnxOnlineToneCtcModelConfig),
+                      sizeof(SherpaOnnxOnlineToneCtcModelConfig) +
+                      sizeof(SherpaOnnxKaldiModelConfig),
               "");
 static_assert(sizeof(SherpaOnnxFeatureConfig) == 2 * 4, "");
 static_assert(sizeof(SherpaOnnxOnlineCtcFstDecoderConfig) == 2 * 4, "");
@@ -47,7 +48,7 @@ void MyPrint(SherpaOnnxOnlineRecognizerConfig *config) {
   fprintf(stdout, "decoder: %s\n", transducer_model_config->decoder);
   fprintf(stdout, "joiner: %s\n", transducer_model_config->joiner);
 
-  fprintf(stdout, "----------online parformer model config----------\n");
+  fprintf(stdout, "----------online paraformer model config----------\n");
   fprintf(stdout, "encoder: %s\n", paraformer_model_config->encoder);
   fprintf(stdout, "decoder: %s\n", paraformer_model_config->decoder);
 

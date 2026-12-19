@@ -2,7 +2,7 @@ if(NOT $ENV{SHERPA_ONNX_IS_USING_BUILD_WASM_SH})
   message(FATAL_ERROR "Please use ./build-wasm-simd-vad.sh to build for wasm VAD")
 endif()
 
-if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/silero_vad.onnx" OR NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/tokens.txt")
+if((NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/silero_vad.onnx" AND NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/ten-vad.onnx" AND NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/fire_red_vad.onnx") OR NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/tokens.txt")
   message(FATAL_ERROR "Please read ${CMAKE_CURRENT_SOURCE_DIR}/assets/README.md before you continue")
 endif()
 
@@ -19,15 +19,34 @@ set(exported_functions
   SherpaOnnxCircularBufferReset
   SherpaOnnxCreateVoiceActivityDetector
   SherpaOnnxDestroyVoiceActivityDetector
+  # Deprecated detector-wide VAD functions are kept exported for compatibility.
   SherpaOnnxVoiceActivityDetectorAcceptWaveform
   SherpaOnnxVoiceActivityDetectorEmpty
   SherpaOnnxVoiceActivityDetectorDetected
   SherpaOnnxVoiceActivityDetectorPop
   SherpaOnnxVoiceActivityDetectorClear
   SherpaOnnxVoiceActivityDetectorFront
-  SherpaOnnxDestroySpeechSegment
   SherpaOnnxVoiceActivityDetectorReset
   SherpaOnnxVoiceActivityDetectorFlush
+  SherpaOnnxVoiceActivityDetectorSampleRate
+  SherpaOnnxVoiceActivityDetectorCreateStream
+  SherpaOnnxVoiceActivityDetectorIsReady
+  SherpaOnnxVoiceActivityDetectorProcess
+  SherpaOnnxVoiceActivityDetectorEmptyWithStream
+  SherpaOnnxVoiceActivityDetectorDetectedWithStream
+  SherpaOnnxVoiceActivityDetectorPopWithStream
+  SherpaOnnxVoiceActivityDetectorClearWithStream
+  SherpaOnnxVoiceActivityDetectorFrontWithStream
+  SherpaOnnxVoiceActivityDetectorCurrentSegmentWithStream
+  SherpaOnnxVoiceActivityDetectorResetWithStream
+  SherpaOnnxVoiceActivityDetectorFlushWithStream
+  SherpaOnnxOnlineStreamAcceptWaveform
+  SherpaOnnxOnlineStreamInputFinished
+  SherpaOnnxOnlineStreamSetOption
+  SherpaOnnxOnlineStreamGetOption
+  SherpaOnnxOnlineStreamHasOption
+  SherpaOnnxDestroyOnlineStream
+  SherpaOnnxDestroySpeechSegment
   # non-streaming ASR
   SherpaOnnxAcceptWaveformOffline
   SherpaOnnxCreateOfflineRecognizer
@@ -50,7 +69,7 @@ endforeach()
 list(JOIN mangled_exported_functions "," all_exported_functions)
 
 include_directories(${CMAKE_SOURCE_DIR})
-set(MY_FLAGS " -s FORCE_FILESYSTEM=1 -s INITIAL_MEMORY=512MB -s ALLOW_MEMORY_GROWTH=1")
+set(MY_FLAGS " -sWASM_BIGINT=1 -s FORCE_FILESYSTEM=1 -s INITIAL_MEMORY=512MB -s ALLOW_MEMORY_GROWTH=1")
 string(APPEND MY_FLAGS " -sSTACK_SIZE=10485760 ") # 10MB
 string(APPEND MY_FLAGS " -sEXPORTED_FUNCTIONS=[_CopyHeap,_malloc,_free,${all_exported_functions}] ")
 string(APPEND MY_FLAGS "--preload-file ${CMAKE_CURRENT_SOURCE_DIR}/assets@. ")
@@ -75,6 +94,7 @@ install(
   FILES
     "$<TARGET_FILE_DIR:sherpa-onnx-wasm-main-vad-asr>/sherpa-onnx-wasm-main-vad-asr.js"
     "index.html"
+    "${CMAKE_SOURCE_DIR}/wasm/nodejs/sherpa-onnx-online-stream.js"
     "app-vad-asr.js"
     "$<TARGET_FILE_DIR:sherpa-onnx-wasm-main-vad-asr>/sherpa-onnx-wasm-main-vad-asr.wasm"
     "$<TARGET_FILE_DIR:sherpa-onnx-wasm-main-vad-asr>/sherpa-onnx-wasm-main-vad-asr.data"

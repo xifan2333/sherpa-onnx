@@ -38,10 +38,9 @@ class OnlineNeMoCtcModel::Impl {
         env_(ORT_LOGGING_LEVEL_ERROR),
         sess_opts_(GetSessionOptions(config)),
         allocator_{} {
-    {
-      auto buf = ReadFile(config.nemo_ctc.model);
-      Init(buf.data(), buf.size());
-    }
+    sess_ = std::make_unique<Ort::Session>(
+        env_, SHERPA_ONNX_TO_ORT_PATH(config.nemo_ctc.model), sess_opts_);
+    Init(nullptr, 0);
   }
 
   template <typename Manager>
@@ -108,6 +107,8 @@ class OnlineNeMoCtcModel::Impl {
   int32_t ChunkLength() const { return window_size_; }
 
   int32_t ChunkShift() const { return chunk_shift_; }
+
+  int32_t SubsamplingFactor() const { return subsampling_factor_; }
 
   OrtAllocator *Allocator() { return allocator_; }
 
@@ -197,8 +198,15 @@ class OnlineNeMoCtcModel::Impl {
 
  private:
   void Init(void *model_data, size_t model_data_length) {
-    sess_ = std::make_unique<Ort::Session>(env_, model_data, model_data_length,
-                                           sess_opts_);
+    if (model_data) {
+      sess_ = std::make_unique<Ort::Session>(
+          env_, model_data, model_data_length, sess_opts_);
+    } else if (!sess_) {
+      SHERPA_ONNX_LOGE(
+          "Please pass model data or initialize the session outside of "
+          "this function");
+      SHERPA_ONNX_EXIT(-1);
+    }
 
     GetInputNames(sess_.get(), &input_names_, &input_names_ptr_);
 
@@ -314,6 +322,10 @@ int32_t OnlineNeMoCtcModel::VocabSize() const { return impl_->VocabSize(); }
 int32_t OnlineNeMoCtcModel::ChunkLength() const { return impl_->ChunkLength(); }
 
 int32_t OnlineNeMoCtcModel::ChunkShift() const { return impl_->ChunkShift(); }
+
+int32_t OnlineNeMoCtcModel::SubsamplingFactor() const {
+  return impl_->SubsamplingFactor();
+}
 
 OrtAllocator *OnlineNeMoCtcModel::Allocator() const {
   return impl_->Allocator();

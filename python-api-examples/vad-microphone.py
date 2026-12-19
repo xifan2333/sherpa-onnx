@@ -47,13 +47,13 @@ def main():
         print(f"Change microphone sample rate to {mic_sample_rate}")
 
     sample_rate = 16000
-    samples_per_read = int(0.1 * sample_rate)  # 0.1 second = 100 ms
+    samples_per_read = int(0.1 * mic_sample_rate)  # 0.1 second = 100 ms
 
     config = sherpa_onnx.VadModelConfig()
     config.silero_vad.model = args.silero_vad_model
-    config.sample_rate = sample_rate
 
     vad = sherpa_onnx.VoiceActivityDetector(config, buffer_size_in_seconds=30)
+    vad_stream = vad.create_stream()
 
     # python3 -m sounddevice
     # can also be used to list all devices
@@ -82,32 +82,31 @@ def main():
 
     printed = False
     k = 0
-    try:
-        with sd.InputStream(
-            channels=1, dtype="float32", samplerate=mic_sample_rate
-        ) as s:
-            while True:
-                samples, _ = s.read(samples_per_read)  # a blocking read
+
+    stopped = False
+    with sd.InputStream(channels=1, dtype="float32", samplerate=mic_sample_rate) as s:
+        while not stopped:
+            try:
+                samples, _ = s.read(samples_per_read)
                 samples = samples.reshape(-1)
+                vad_stream.accept_waveform(mic_sample_rate, samples)
+            except KeyboardInterrupt:
+                stopped = True
+                vad.flush(vad_stream)
 
-                if mic_sample_rate != sample_rate:
-                    import librosa
+            # Process ready audio, or drain the segments finalized by flush().
+            while vad.is_ready(vad_stream) or not vad.empty(vad_stream):
+                if vad.is_ready(vad_stream):
+                    vad.process(vad_stream)
+                    detected = vad.is_speech_detected(vad_stream)
+                    if detected and not printed:
+                        print("Detected speech")
+                    printed = detected
 
-                    samples = librosa.resample(
-                        samples, orig_sr=mic_sample_rate, target_sr=sample_rate
-                    )
-
-                vad.accept_waveform(samples)
-
-                if vad.is_speech_detected() and not printed:
-                    print("Detected speech")
-                    printed = True
-
-                if not vad.is_speech_detected():
-                    printed = False
-
-                while not vad.empty():
-                    samples = vad.front.samples
+                while not vad.empty(vad_stream):
+                    segment = vad.front_of(vad_stream)
+                    vad.pop(vad_stream)
+                    samples = segment.samples
                     duration = len(samples) / sample_rate
                     filename = f"seg-{k}-{duration:.3f}-seconds.wav"
                     k += 1
@@ -115,10 +114,6 @@ def main():
                     print(f"Duration: {duration:.3f} seconds")
                     print(f"Saved to {filename}")
                     print("----------")
-
-                    vad.pop()
-    except KeyboardInterrupt:
-        print("\nCaught Ctrl + C. Exit")
 
 
 if __name__ == "__main__":

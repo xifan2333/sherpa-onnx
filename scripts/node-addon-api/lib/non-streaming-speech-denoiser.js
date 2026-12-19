@@ -1,8 +1,10 @@
 /** @typedef {import('./types').OfflineSpeechDenoiserConfig} OfflineSpeechDenoiserConfig */
+/** @typedef {import('./types').OfflineSpeechDenoiserHandle} OfflineSpeechDenoiserHandle */
 /** @typedef {import('./types').GeneratedAudio} GeneratedAudio */
 /** @typedef {import('./types').AudioProcessRequest} AudioProcessRequest */
 
 const addon = require('./addon.js');
+const externalBuffer = require('./external-buffer.js');
 
 class OfflineSpeechDenoiser {
   /**
@@ -22,10 +24,14 @@ class OfflineSpeechDenoiser {
    * @returns {GeneratedAudio}
    */
   run(obj) {
-    return addon.offlineSpeechDenoiserRunWrapper(this.handle, obj);
+    return addon.offlineSpeechDenoiserRunWrapper(this.handle, {
+      ...obj,
+      enableExternalBuffer:
+          externalBuffer.shouldUseExternalBuffer(obj.enableExternalBuffer),
+    });
   }
 }
 
 module.exports = {
   OfflineSpeechDenoiser,
-} 
+}
